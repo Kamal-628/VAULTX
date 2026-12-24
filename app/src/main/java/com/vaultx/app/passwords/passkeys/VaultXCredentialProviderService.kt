@@ -145,10 +145,22 @@ class VaultXCredentialProviderService : CredentialProviderService() {
                     is BeginGetPublicKeyCredentialOption -> {
                         val parsed = runCatching { PasskeyWebAuthn.parseGetOptions(option.requestJson) }.getOrNull()
                             ?: return@forEachIndexed
+                        val appInfo = request.callingAppInfo ?: return@forEachIndexed
+                        val callerOrigin = if (option.clientDataHash != null) {
+                            runCatching { appInfo.getOrigin(EMPTY_ALLOWLIST) }.getOrNull()
+                        } else {
+                            PasskeyKeystore.originFromSigningInfo(appInfo.signingInfo)
+                        }
+                        if (callerOrigin.isNullOrBlank() ||
+                            !PasskeyWebAuthn.validateRpIdAndOrigin(parsed.rpId, callerOrigin)
+                        ) {
+                            return@forEachIndexed
+                        }
                         val matches = PasskeyWebAuthn.filterUsableForRp(
                             records = payload.passkeys,
                             rpId = parsed.rpId,
-                            allowIds = parsed.allowCredentialIds
+                            allowIds = parsed.allowCredentialIds,
+                            callerOrigin = callerOrigin
                         ).filter { PasskeyKeystore.hasKey(it.keystoreAlias) }
 
                         matches.forEachIndexed { idx, pk ->
@@ -176,7 +188,10 @@ class VaultXCredentialProviderService : CredentialProviderService() {
                     }
                     is BeginGetPasswordOption -> {
                         if (callingPackage.isNotBlank()) {
-                            val matches = pwRepo.findMatchingLoginsForAutofill(callingPackage)
+                            val matches = pwRepo.findMatchingLoginsForAutofill(
+                                packageNameOrDomain = callingPackage,
+                                isWebDomain = false
+                            )
                             matches.take(5).forEachIndexed { idx, login ->
                                 val pi = createActivityPendingIntent(
                                     requestCode = REQ_GET_PASSWORD_BASE + optIdx * 100 + idx,
@@ -247,5 +262,6 @@ class VaultXCredentialProviderService : CredentialProviderService() {
         private const val REQ_UNLOCK_GET = 4200
         private const val REQ_GET_PASSKEY_BASE = 4300
         private const val REQ_GET_PASSWORD_BASE = 4800
+        private const val EMPTY_ALLOWLIST = "{\"apps\":[]}"
     }
 }

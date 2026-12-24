@@ -72,6 +72,20 @@ These libraries are used only during automated unit testing and are **not** pack
 
 ---
 
+## Bundled Data Assets
+
+### Mozilla Public Suffix List (MPL-2.0)
+- **Bundled path:** `app/src/main/assets/public_suffix_list.dat` (`355,944` bytes)
+- **Source:** https://publicsuffix.org/list/public_suffix_list.dat
+- **License:** Mozilla Public License, v. 2.0 (https://mozilla.org/MPL/2.0/)
+- **Version:** `2026-12-23_14-22-00_UTC`
+- **Commit:** `fb7b2f6c14cfb03225337305b59adbc9a0fadc1e`
+- **SHA-256:** `1e517643606d13f3eff2f0b10e76e2617a257784f0737cd1e75e11134b6b52c7`
+- **Rule counts:** `6,953` ICANN, `3,684` PRIVATE (`10,637` total; `326` wildcard, `8` exception, `459` IDN)
+- **Usage:** Unmodified official offline asset used solely for strict domain/public-suffix validation in Autofill and WebAuthn RP ID checks. The file retains its original Mozilla Public License 2.0 header and terms.
+
+---
+
 ## Original VAULTX Assets
 
 - The VAULTX launcher icon resources (`app/src/main/res/mipmap-*`) and actual app screenshot presentation image (`screenshots/vaultx-overview.png`) belong to the VAULTX project.

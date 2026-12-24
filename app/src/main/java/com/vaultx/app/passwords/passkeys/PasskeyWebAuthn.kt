@@ -1,9 +1,11 @@
 package com.vaultx.app.passwords.passkeys
 
+import com.vaultx.app.passwords.PublicSuffixRules
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.math.BigInteger
+import java.net.URI
 import java.security.MessageDigest
 import java.security.SecureRandom
 import java.security.interfaces.ECPublicKey
@@ -58,25 +60,32 @@ object PasskeyWebAuthn {
 
     /**
      * Validates RP ID format and (when provided) checks that the origin belongs to that RP ID.
-     * - Native Android origins (`android:apk-key-hash:...`) are structurally verified here;
-     *   RP servers enforce Digital Asset Links (`assetlinks.json`) binding package/cert to `rpId`.
-     * - Web origins must use `https://` and match `rpId` exactly or as a valid subdomain.
+     * - RP ID must be a valid multi-label domain (not a bare TLD or known public suffix).
+     * - Native Android origins (`android:apk-key-hash:...`) must contain a valid unpadded
+     *   Base64URL-encoded SHA-256 digest (exact 32 decoded bytes); caller-to-record origin
+     *   binding is enforced separately in [filterUsableForRp] and [isExcluded].
+     * - Web origins must parse cleanly as `https://` URIs with no userinfo, valid DNS host
+     *   labels, and match `rpId` exactly or as a dot-bounded subdomain.
      */
     fun validateRpIdAndOrigin(rpId: String, origin: String?): Boolean {
         val cleanRp = normalizeRpId(rpId)
-        if (cleanRp.isEmpty() || !isValidDomainLabel(cleanRp)) return false
-        if (origin.isNullOrBlank()) return true
+        if (!PublicSuffixRules.isRegistrableOrSubdomain(cleanRp)) return false
+        if (origin.isNullOrBlank()) return false
 
         if (origin.startsWith("android:apk-key-hash:")) {
             val hashPart = origin.removePrefix("android:apk-key-hash:")
-            return hashPart.isNotBlank() && hashPart.length in 32..64
+            if (hashPart.length != 43 || hashPart.contains('=')) return false
+            val decoded = runCatching { b64UrlDecode(hashPart) }.getOrNull() ?: return false
+            return decoded.size == 32
         }
 
         if (!origin.startsWith("https://", ignoreCase = true)) return false
-        val withoutScheme = origin.substringAfter("://")
-        val authority = withoutScheme.substringBefore('/').substringBefore('?').substringBefore('#')
-        val host = authority.substringBefore(':').lowercase(Locale.ROOT).trimEnd('.')
-        if (host.isEmpty()) return false
+        if (origin.contains('\\') || origin.any(Char::isWhitespace)) return false
+        val uri = runCatching { URI(origin) }.getOrNull() ?: return false
+        if (!uri.scheme.equals("https", ignoreCase = true)) return false
+        if (uri.rawUserInfo != null) return false
+        val host = uri.host?.lowercase(Locale.ROOT)?.trimEnd('.') ?: return false
+        if (!PublicSuffixRules.isValidDomainHost(host)) return false
         return host == cleanRp || host.endsWith(".$cleanRp")
     }
 
@@ -85,12 +94,6 @@ object PasskeyWebAuthn {
 
     fun isValidChallenge(challengeB64Url: String): Boolean =
         challengeB64Url.isNotBlank() && runCatching { b64UrlDecode(challengeB64Url).size >= 16 }.getOrDefault(false)
-
-    private fun isValidDomainLabel(domain: String): Boolean {
-        if (domain.contains('/') || domain.contains(':') || domain.contains(' ')) return false
-        if (domain.startsWith('.') || domain.endsWith('.')) return false
-        return domain.all { ch -> ch.isLetterOrDigit() || ch == '.' || ch == '-' }
-    }
 
     fun parseCreateOptions(requestJson: String): CreatePasskeyOptions {
         val obj = JSONObject(requestJson)
@@ -158,28 +161,43 @@ object PasskeyWebAuthn {
     fun supportsEs256(pubKeyCredAlgorithms: List<Int>): Boolean =
         pubKeyCredAlgorithms.isEmpty() || PasskeyRecord.COSE_ALG_ES256 in pubKeyCredAlgorithms
 
+    /**
+     * Checks `excludeCredentials` scoped strictly to matching `(rpId, callerOrigin)` so an
+     * unrelated app cannot probe whether a passkey exists for another app's origin.
+     */
     fun isExcluded(
         existingRecords: List<PasskeyRecord>,
         rpId: String,
-        excludeIds: Set<String>
+        excludeIds: Set<String>,
+        callerOrigin: String?
     ): Boolean {
-        if (excludeIds.isEmpty()) return false
+        if (excludeIds.isEmpty() || callerOrigin.isNullOrBlank()) return false
         val normRp = normalizeRpId(rpId)
         return existingRecords.any { rec ->
             !rec.isDeleted &&
+                rec.origin.isNotBlank() &&
+                rec.origin == callerOrigin &&
                 normalizeRpId(rec.rpId) == normRp &&
                 rec.credentialIdB64Url in excludeIds
         }
     }
 
+    /**
+     * Returns only usable device-bound passkeys strictly bound to BOTH [rpId] AND [callerOrigin].
+     * Records with missing/blank origin or mismatched caller origin fail closed.
+     */
     fun filterUsableForRp(
         records: List<PasskeyRecord>,
         rpId: String,
-        allowIds: Set<String>
+        allowIds: Set<String>,
+        callerOrigin: String?
     ): List<PasskeyRecord> {
+        if (callerOrigin.isNullOrBlank()) return emptyList()
         val normRp = normalizeRpId(rpId)
         return records.filter { rec ->
             rec.isUsableOnDevice &&
+                rec.origin.isNotBlank() &&
+                rec.origin == callerOrigin &&
                 normalizeRpId(rec.rpId) == normRp &&
                 (allowIds.isEmpty() || rec.credentialIdB64Url in allowIds)
         }.sortedByDescending { it.lastUsedAt.coerceAtLeast(it.createdAt) }

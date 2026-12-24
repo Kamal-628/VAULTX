@@ -222,25 +222,16 @@ class PasswordVaultRepository(
                 try {
                     require(newPassword.size >= 8) { "New master password must be at least 8 characters." }
                     val raw = AtomicFileWriter.readBytesWithFallback(storeFile) ?: return@withLock false
-                    val envelope = decodeEnvelope(String(raw, Charsets.UTF_8))
-                    val vk = runCatching {
-                        PortableCrypto.unwrapKey(envelope.header, currentPassword, FORMAT, KEY_AAD)
-                    }.getOrNull() ?: return@withLock false
-                    val plain = serializePayload(_payload.value).toByteArray(Charsets.UTF_8)
-                    val rewrapped = PortableCrypto.sealWithExistingKey(
-                        plaintext = plain,
-                        vaultKey = vk,
-                        password = newPassword,
-                        format = FORMAT,
-                        version = VERSION,
-                        keyAad = KEY_AAD,
-                        dataAad = DATA_AAD
-                    )
-                    plain.fill(0)
-                    AtomicFileWriter.writeBytes(storeFile, encodeEnvelope(rewrapped).toByteArray(Charsets.UTF_8))
-                    activeKey?.fill(0)
-                    activeKey = vk
-                    activeHeader = rewrapped.header
+                    val rawText = String(raw, Charsets.UTF_8)
+                    val updatedRaw = reencryptEnvelope(rawText, currentPassword, newPassword)
+                        ?: return@withLock false
+                    val updatedHeader = decodeEnvelope(updatedRaw).header
+                    AtomicFileWriter.writeBytes(storeFile, updatedRaw.toByteArray(Charsets.UTF_8))
+                    // Preserve locked vs unlocked state: only update in-memory session when already unlocked.
+                    // Vault key stays identical so enrolled biometric wrappers remain valid.
+                    if (_unlocked.value && activeKey != null) {
+                        activeHeader = updatedHeader
+                    }
                     true
                 } finally {
                     currentPassword.fill('\u0000')
@@ -343,10 +334,34 @@ class PasswordVaultRepository(
     suspend fun markPasskeyUsed(passkeyId: String, newSignCount: Long, nowMs: Long = System.currentTimeMillis()) = mutate { current ->
         current.copy(
             passkeys = current.passkeys.map {
-                if (it.id == passkeyId) it.copy(signCount = newSignCount, lastUsedAt = nowMs) else it
+                if (it.id == passkeyId) {
+                    val monotonic = maxOf(it.signCount, newSignCount.coerceIn(0L, MAX_SIGN_COUNT))
+                    it.copy(signCount = monotonic, lastUsedAt = nowMs)
+                } else it
             },
             updatedAt = nowMs
         )
+    }
+
+    /**
+     * Atomically reserves and persists the next monotonically increasing WebAuthn `signCount`
+     * under the repository mutex BEFORE `authenticatorData` is constructed and signed.
+     */
+    suspend fun reserveNextPasskeySignCount(passkeyId: String, nowMs: Long = System.currentTimeMillis()): Long {
+        var reserved = -1L
+        mutate { current ->
+            var found = false
+            val updated = current.passkeys.map { pk ->
+                if (pk.id == passkeyId) {
+                    found = true
+                    reserved = nextPasskeySignCount(pk.signCount)
+                    pk.copy(signCount = reserved, lastUsedAt = nowMs)
+                } else pk
+            }
+            check(found && reserved > 0L) { "Passkey record not found for counter reservation." }
+            current.copy(passkeys = updated, updatedAt = nowMs)
+        }
+        return reserved
     }
 
     suspend fun togglePasskeyFavorite(passkeyId: String) = mutate { current ->
@@ -390,8 +405,11 @@ class PasswordVaultRepository(
         return result
     }
 
-    /** Returns matching non-deleted login entries for AutofillService while unlocked (strict boundary matching). */
-    fun findMatchingLoginsForAutofill(packageNameOrDomain: String): List<VaultEntry> {
+    /** Returns matching non-deleted login entries for AutofillService / Credential Manager while unlocked. */
+    fun findMatchingLoginsForAutofill(
+        packageNameOrDomain: String,
+        isWebDomain: Boolean = false
+    ): List<VaultEntry> {
         if (!_unlocked.value) return emptyList()
         val target = packageNameOrDomain.lowercase().trim()
         if (target.isEmpty()) return emptyList()
@@ -399,7 +417,7 @@ class PasswordVaultRepository(
             !entry.isDeleted &&
                 entry.type == VaultEntryType.LOGIN &&
                 entry.password.isNotEmpty() &&
-                matchesAutofillTarget(target, entry.url, entry.title)
+                matchesAutofillTarget(target, entry.url, entry.title, isWebDomain = isWebDomain)
         }
     }
 
@@ -434,52 +452,108 @@ class PasswordVaultRepository(
         private const val KEY_BIO_CT = "bio_vk_ct"
         private const val KEY_BIO_V2_IV = "bio_vk_v2_iv"
         private const val KEY_BIO_V2_CT = "bio_vk_v2_ct"
+        const val MAX_SIGN_COUNT = 0xFFFFFFFFL
         private val PASSKEY_ALIAS_REGEX = Regex("^vaultx_pk_[a-f0-9]{16,48}$")
+        private val ANDROID_PACKAGE_REGEX = Regex("^[a-z][a-z0-9_]*(?:\\.[a-z][a-z0-9_]*)+$")
+
+        /** Strictly monotonic 32-bit unsigned WebAuthn signature counter increment. */
+        fun nextPasskeySignCount(current: Long): Long {
+            require(current in 0L until MAX_SIGN_COUNT) {
+                "Passkey signature counter exhausted or invalid."
+            }
+            return current + 1L
+        }
+
+        /**
+         * Re-encrypts an existing stored vault envelope using its ACTUAL decrypted ciphertext
+         * (never in-memory UI state). Keeps the same random 256-bit `vaultKey` so existing
+         * biometric key wrappers stay valid. Returns `null` on wrong current password.
+         */
+        fun reencryptEnvelope(
+            rawEnvelope: String,
+            currentPassword: CharArray,
+            newPassword: CharArray,
+            iterations: Int = PortableCrypto.DEFAULT_ITERATIONS
+        ): String? {
+            require(newPassword.size >= 8) { "New master password must be at least 8 characters." }
+            val envelope = decodeEnvelope(rawEnvelope)
+            val vk = runCatching {
+                PortableCrypto.unwrapKey(envelope.header, currentPassword, FORMAT, KEY_AAD)
+            }.getOrNull() ?: return null
+            val plain = try {
+                PortableCrypto.decryptPayload(envelope, vk, DATA_AAD)
+            } catch (e: Exception) {
+                vk.fill(0)
+                throw e
+            }
+            return try {
+                // Verify stored payload is valid JSON before replacing the envelope on disk.
+                require(plain.isNotEmpty()) { "Stored vault payload is empty or corrupted." }
+                JSONObject(String(plain, Charsets.UTF_8))
+                val rewrapped = PortableCrypto.sealWithExistingKey(
+                    plaintext = plain,
+                    vaultKey = vk,
+                    password = newPassword,
+                    format = FORMAT,
+                    version = VERSION,
+                    keyAad = KEY_AAD,
+                    dataAad = DATA_AAD,
+                    iterations = iterations
+                )
+                encodeEnvelope(rewrapped)
+            } finally {
+                plain.fill(0)
+                vk.fill(0)
+            }
+        }
 
         /**
          * Strict phishing-resistant domain/package matcher for Autofill and Credential Manager.
-         * - Web domains: exact host equality OR dot-bounded subdomain (`login.example.com` matches `example.com`,
-         *   while `evil-example.com` and `com.phish.example.com.fake` do NOT match).
-         * - Android packages: exact package match when `entry.url` stores a package name, OR exact
-         *   registrable host label match against a valid package segment (never raw substring match!).
+         * - When [isWebDomain] is `true` (ONLY for verified browsers): allows exact host equality
+         *   OR dot-bounded subdomain (`login.example.com` matches `example.com`) when the stored
+         *   URL host is a valid non-public-suffix domain. Never performs reverse-subdomain matching
+         *   and never falls back to `entryTitle`.
+         * - When [isWebDomain] is `false` (native Android apps / unverified callers): allows ONLY
+         *   exact package-name equality (raw `com.example.app` or `androidapp://com.example.app`).
+         *   Never matches `com.<brand>.*` prefixes and never falls back to `entryTitle`.
          */
-        fun matchesAutofillTarget(targetRaw: String, entryUrl: String, entryTitle: String): Boolean {
-            val target = targetRaw.lowercase()
-                .removePrefix("https://")
-                .removePrefix("http://")
-                .substringBefore('/')
-                .substringBefore(':')
-                .substringBefore('?')
-                .trimEnd('.')
-                .removePrefix("www.")
-            if (target.length < 3) return false
+        fun matchesAutofillTarget(
+            targetRaw: String,
+            entryUrl: String,
+            @Suppress("UNUSED_PARAMETER") entryTitle: String,
+            isWebDomain: Boolean = false
+        ): Boolean {
+            val rawTarget = targetRaw.trim().lowercase()
+            if (rawTarget.isEmpty()) return false
+            val rawEntry = entryUrl.trim().lowercase()
+            if (rawEntry.isEmpty()) return false
 
-            val urlHost = entryUrl.lowercase()
-                .removePrefix("https://")
-                .removePrefix("http://")
-                .substringBefore('/')
-                .substringBefore(':')
-                .substringBefore('?')
-                .trimEnd('.')
-                .removePrefix("www.")
-
-            if (urlHost.length >= 3) {
-                if (urlHost == target) return true
-                if (target.endsWith(".$urlHost") || urlHost.endsWith(".$target")) return true
-                // Android package format: e.g. com.github.android matching github.com -> match SLD label exactly
-                val targetParts = target.split('.')
-                val urlParts = urlHost.split('.')
-                if (urlParts.size == 2 && targetParts.size >= 3) {
-                    val sld = urlParts[0]
-                    val tld = urlParts[1]
-                    if (sld.length >= 4 && targetParts[0] == tld && targetParts[1] == sld) return true
+            if (!isWebDomain) {
+                val targetPkg = rawTarget.removePrefix("androidapp://").substringBefore('/').trim()
+                if (!ANDROID_PACKAGE_REGEX.matches(targetPkg)) return false
+                val entryPkg = if (rawEntry.startsWith("androidapp://")) {
+                    rawEntry.removePrefix("androidapp://").substringBefore('/').trim()
+                } else if (!rawEntry.contains("://") && !rawEntry.contains('/')) {
+                    rawEntry
+                } else {
+                    return false
                 }
+                return ANDROID_PACKAGE_REGEX.matches(entryPkg) && entryPkg == targetPkg
             }
 
-            // Fallback: only exact alphanumeric equality on title (never substring contains!)
-            val titleKey = entryTitle.lowercase().filter { it.isLetterOrDigit() }
-            val targetSimple = target.filter { it.isLetterOrDigit() }
-            return titleKey.length >= 4 && titleKey == targetSimple
+            val targetHost = AutofillBrowserVerifier.normalizeWebDomain(rawTarget) ?: return false
+            if (rawEntry.startsWith("androidapp://")) return false
+            val urlNoScheme = rawEntry
+                .removePrefix("https://")
+                .removePrefix("http://")
+                .substringBefore('/')
+                .substringBefore('?')
+                .substringBefore('#')
+            val urlHost = AutofillBrowserVerifier.normalizeWebDomain(urlNoScheme) ?: return false
+
+            if (urlHost == targetHost) return true
+            return PublicSuffixRules.isRegistrableOrSubdomain(urlHost) &&
+                targetHost.endsWith(".$urlHost")
         }
 
         /**

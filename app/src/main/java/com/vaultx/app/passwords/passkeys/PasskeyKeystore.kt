@@ -104,16 +104,36 @@ object PasskeyKeystore {
         error is KeyPermanentlyInvalidatedException ||
             error.cause is KeyPermanentlyInvalidatedException
 
+    /**
+     * Pure certificate selector preserving Android proof-of-rotation compatibility.
+     *
+     * Compatibility note:
+     * - Single-signer non-rotated apps (the vast majority) have `history.size == 1`, so
+     *   `firstOrNull()` and `lastOrNull()` are identical.
+     * - For key-rotated apps (`hasMultipleSigners == false`, `history.size > 1`), Android
+     *   orders `signingCertificateHistory` from oldest lineage anchor (`[0]`) to current
+     *   signer (`last()`). Retaining `firstOrNull()` preserves existing passkey records and
+     *   matches Android/FIDO2 lineage-anchor compatibility. Android verifies the cryptographic
+     *   proof-of-rotation chain at install time.
+     */
+    fun selectPrimarySignerCert(
+        hasMultipleSigners: Boolean,
+        apkContentsSigners: List<ByteArray>?,
+        signingCertificateHistory: List<ByteArray>?
+    ): ByteArray? {
+        val certs = if (hasMultipleSigners) apkContentsSigners else signingCertificateHistory
+        return certs?.firstOrNull()?.takeIf { it.isNotEmpty() }
+    }
+
     /** Extracts the primary APK signing certificate from [SigningInfo] as a WebAuthn Android origin. */
     @RequiresApi(Build.VERSION_CODES.P)
     fun originFromSigningInfo(signingInfo: SigningInfo?): String? {
         if (signingInfo == null) return null
-        val certs = if (signingInfo.hasMultipleSigners()) {
-            signingInfo.apkContentsSigners
-        } else {
-            signingInfo.signingCertificateHistory
-        }
-        val firstCert = certs?.firstOrNull() ?: return null
-        return PasskeyWebAuthn.computeAndroidOrigin(firstCert.toByteArray())
+        val firstCert = selectPrimarySignerCert(
+            hasMultipleSigners = signingInfo.hasMultipleSigners(),
+            apkContentsSigners = signingInfo.apkContentsSigners?.map { it.toByteArray() },
+            signingCertificateHistory = signingInfo.signingCertificateHistory?.map { it.toByteArray() }
+        ) ?: return null
+        return PasskeyWebAuthn.computeAndroidOrigin(firstCert)
     }
 }

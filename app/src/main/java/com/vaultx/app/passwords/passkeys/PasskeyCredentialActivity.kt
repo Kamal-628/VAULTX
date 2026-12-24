@@ -114,7 +114,7 @@ class PasskeyCredentialActivity : FragmentActivity() {
         val getReq = if (createReq == null) PendingIntentHandler.retrieveProviderGetCredentialRequest(intent) else null
 
         if (createReq == null && getReq == null) {
-            finishWithError(isCreate = true, GetCredentialUnknownException("Missing credential request."), null)
+            finishWithError(isCreate = false, GetCredentialUnknownException("Missing credential request."), null)
             return
         }
 
@@ -219,7 +219,7 @@ class PasskeyCredentialActivity : FragmentActivity() {
                     )
                     return
                 }
-                if (PasskeyWebAuthn.isExcluded(pwPayload.passkeys, options.rpId, options.excludeCredentialIds)) {
+                if (PasskeyWebAuthn.isExcluded(pwPayload.passkeys, options.rpId, options.excludeCredentialIds, originInfo.first)) {
                     finishCreateError(
                         CreatePublicKeyCredentialDomException(
                             InvalidStateError(),
@@ -247,6 +247,12 @@ class PasskeyCredentialActivity : FragmentActivity() {
                         Text(
                             text = options.userName.ifBlank { options.userDisplayName },
                             style = MaterialTheme.typography.bodyMedium,
+                            color = colors.textMuted,
+                            textAlign = TextAlign.Center
+                        )
+                        Text(
+                            text = "Caller: ${originInfo.second ?: originInfo.first.take(40)}",
+                            style = MaterialTheme.typography.labelMedium,
                             color = colors.textMuted,
                             textAlign = TextAlign.Center
                         )
@@ -437,11 +443,12 @@ class PasskeyCredentialActivity : FragmentActivity() {
                 )
                 return
             }
-            val matching = remember(pwPayload.passkeys, getOpts, requestedPasskeyId) {
+            val matching = remember(pwPayload.passkeys, getOpts, requestedPasskeyId, originInfo.first) {
                 val base = PasskeyWebAuthn.filterUsableForRp(
                     records = pwPayload.passkeys,
                     rpId = getOpts.rpId,
-                    allowIds = getOpts.allowCredentialIds
+                    allowIds = getOpts.allowCredentialIds,
+                    callerOrigin = originInfo.first
                 ).filter { PasskeyKeystore.hasKey(it.keystoreAlias) }
                 if (requestedPasskeyId != null) base.filter { it.id == requestedPasskeyId } else base
             }
@@ -517,6 +524,12 @@ class PasskeyCredentialActivity : FragmentActivity() {
                     Icon(Icons.Rounded.Fingerprint, contentDescription = null, tint = colors.accentMint, modifier = Modifier.size(38.dp))
                     Text("Sign In with Passkey", style = MaterialTheme.typography.titleLarge, color = colors.textPrimary)
                     Text(getOpts.rpId, style = MaterialTheme.typography.bodyMedium, color = colors.textMuted)
+                    Text(
+                        text = "Caller: ${originInfo.second ?: originInfo.first.take(40)}",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = colors.textMuted,
+                        textAlign = TextAlign.Center
+                    )
                     uiError?.let { Text(it, color = colors.dangerRed, style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center) }
                     if (busy) {
                         CircularProgressIndicator(modifier = Modifier.size(28.dp), color = colors.accentViolet)
@@ -553,7 +566,7 @@ class PasskeyCredentialActivity : FragmentActivity() {
         if (pwOption != null) {
             val pkg = request.callingAppInfo.packageName
             val matches = remember(pwPayload.entries, pkg, requestedEntryId) {
-                val base = pwRepo.findMatchingLoginsForAutofill(pkg)
+                val base = pwRepo.findMatchingLoginsForAutofill(pkg, isWebDomain = false)
                 if (requestedEntryId != null) base.filter { it.id == requestedEntryId }
                 else base
             }
@@ -664,7 +677,12 @@ class PasskeyCredentialActivity : FragmentActivity() {
             isDeviceBound = true,
             isBackupRestoredMetadataOnly = false
         )
-        app.passwordVault.savePasskey(record)
+        try {
+            app.passwordVault.savePasskey(record)
+        } catch (e: Exception) {
+            PasskeyKeystore.deleteKey(alias)
+            throw e
+        }
         responseJson
     }
 
@@ -676,7 +694,8 @@ class PasskeyCredentialActivity : FragmentActivity() {
         androidPackage: String?,
         providedClientDataHash: ByteArray?
     ): String = withContext(Dispatchers.IO) {
-        val nextCount = record.signCount + 1L
+        // Reserve and persist the next strictly monotonic counter atomically BEFORE signing authData.
+        val nextCount = app.passwordVault.reserveNextPasskeySignCount(record.id)
         val authData = PasskeyWebAuthn.buildAuthenticatorData(
             rpId = options.rpId,
             userPresent = true,
@@ -693,7 +712,6 @@ class PasskeyCredentialActivity : FragmentActivity() {
         signature.update(clientDataHash)
         val sigDer = signature.sign()
 
-        app.passwordVault.markPasskeyUsed(record.id, nextCount)
         PasskeyWebAuthn.buildAuthenticationResponseJson(
             credentialId = PasskeyWebAuthn.b64UrlDecode(record.credentialIdB64Url),
             clientDataJson = clientDataJson,

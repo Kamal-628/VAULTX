@@ -1,6 +1,8 @@
 package com.vaultx.app.passwords
 
 import android.app.assist.AssistStructure
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.CancellationSignal
 import android.service.autofill.AutofillService
 import android.service.autofill.Dataset
@@ -17,8 +19,10 @@ import com.vaultx.app.VaultXApplication
 
 /**
  * Android AutofillService for supported login forms.
- * Only serves matching logins when the encrypted VAULTX password vault is actively unlocked in memory.
- * Never logs field values, usernames, or passwords.
+ * - Only serves matching logins when the encrypted VAULTX password vault is actively unlocked.
+ * - Only trusts `ViewNode.webDomain` for independently verified browser signing certificates;
+ *   all other apps/embedded WebViews fail closed to exact Android package-name matching.
+ * - Never logs field values, usernames, or passwords.
  */
 class VaultXAutofillService : AutofillService() {
 
@@ -27,6 +31,7 @@ class VaultXAutofillService : AutofillService() {
         cancellationSignal: CancellationSignal,
         callback: FillCallback
     ) {
+        if (cancellationSignal.isCanceled) return
         val context = request.fillContexts.lastOrNull() ?: run {
             callback.onSuccess(null)
             return
@@ -48,8 +53,21 @@ class VaultXAutofillService : AutofillService() {
             callback.onSuccess(null)
             return
         }
-        val target = fields.webDomain ?: structure.activityComponent?.packageName.orEmpty()
-        val matches = app.passwordVault.findMatchingLoginsForAutofill(target)
+
+        val callingPackage = structure.activityComponent?.packageName.orEmpty()
+        val callerCertDigests = readPackageSigningCertSha256s(callingPackage)
+        val resolved = AutofillBrowserVerifier.resolveTarget(
+            callingPackage = callingPackage,
+            signingCertSha256Hexes = callerCertDigests,
+            scopedWebDomain = fields.scopedWebDomain
+        ) ?: run {
+            callback.onSuccess(null)
+            return
+        }
+        val (target, isWebDomain) = resolved
+        if (cancellationSignal.isCanceled) return
+
+        val matches = app.passwordVault.findMatchingLoginsForAutofill(target, isWebDomain = isWebDomain)
         if (matches.isEmpty()) {
             callback.onSuccess(null)
             return
@@ -58,17 +76,18 @@ class VaultXAutofillService : AutofillService() {
         val responseBuilder = FillResponse.Builder()
         var added = 0
         for (entry in matches.take(5)) {
+            val accountLabel = entry.username.ifBlank { entry.email }
+            val subtitle = if (accountLabel.isNotBlank()) "$accountLabel · $target" else target
             val presentation = RemoteViews(packageName, android.R.layout.simple_list_item_2).apply {
                 setTextViewText(android.R.id.text1, entry.title)
-                setTextViewText(android.R.id.text2, entry.username.ifBlank { entry.email })
+                setTextViewText(android.R.id.text2, subtitle)
             }
             @Suppress("DEPRECATION")
             val datasetBuilder = Dataset.Builder(presentation)
             var hasValue = false
             fields.usernameId?.let { uid ->
-                val userValue = entry.username.ifBlank { entry.email }
-                if (userValue.isNotEmpty()) {
-                    datasetBuilder.setValue(uid, AutofillValue.forText(userValue))
+                if (accountLabel.isNotEmpty()) {
+                    datasetBuilder.setValue(uid, AutofillValue.forText(accountLabel))
                     hasValue = true
                 }
             }
@@ -91,24 +110,56 @@ class VaultXAutofillService : AutofillService() {
         callback.onSuccess()
     }
 
+    private fun readPackageSigningCertSha256s(packageName: String): List<String> {
+        if (packageName.isBlank()) return emptyList()
+        return runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                val info = packageManager.getPackageInfo(
+                    packageName,
+                    PackageManager.GET_SIGNING_CERTIFICATES
+                )
+                val signingInfo = info.signingInfo ?: return@runCatching emptyList()
+                val certs = if (signingInfo.hasMultipleSigners()) {
+                    signingInfo.apkContentsSigners
+                } else {
+                    // Use ONLY the current active signing certificate (last in rotation history).
+                    signingInfo.signingCertificateHistory?.lastOrNull()?.let { arrayOf(it) }
+                }
+                certs?.map { AutofillBrowserVerifier.sha256Hex(it.toByteArray()) }.orEmpty()
+            } else {
+                @Suppress("DEPRECATION")
+                val info = packageManager.getPackageInfo(packageName, PackageManager.GET_SIGNATURES)
+                @Suppress("DEPRECATION")
+                info.signatures?.map { AutofillBrowserVerifier.sha256Hex(it.toByteArray()) }.orEmpty()
+            }
+        }.getOrDefault(emptyList())
+    }
+
     private data class LoginFields(
         var usernameId: AutofillId? = null,
         var passwordId: AutofillId? = null,
-        var webDomain: String? = null
-    )
+        var passwordWebDomain: String? = null,
+        var usernameWebDomain: String? = null
+    ) {
+        /** Prefers the password field's own ancestor webDomain over unrelated windows/nodes. */
+        val scopedWebDomain: String?
+            get() = passwordWebDomain ?: usernameWebDomain
+    }
 
     private fun parseLoginFields(structure: AssistStructure): LoginFields {
         val out = LoginFields()
         for (i in 0 until structure.windowNodeCount) {
-            walk(structure.getWindowNodeAt(i).rootViewNode, out)
+            walk(structure.getWindowNodeAt(i).rootViewNode, ancestorWebDomain = null, out = out)
         }
         return out
     }
 
-    private fun walk(node: AssistStructure.ViewNode, out: LoginFields) {
-        if (out.webDomain == null && !node.webDomain.isNullOrBlank()) {
-            out.webDomain = node.webDomain
-        }
+    private fun walk(
+        node: AssistStructure.ViewNode,
+        ancestorWebDomain: String?,
+        out: LoginFields
+    ) {
+        val currentDomain = node.webDomain?.takeIf { it.isNotBlank() } ?: ancestorWebDomain
         val hints = node.autofillHints?.map { it.lowercase() }.orEmpty()
         val idEntry = node.idEntry?.lowercase().orEmpty()
         val hintText = node.hint?.lowercase().orEmpty()
@@ -129,15 +180,21 @@ class VaultXAutofillService : AutofillService() {
                     isPasswordInput ||
                     "password" in idEntry ||
                     "password" in hintText
-                ) -> out.passwordId = node.autofillId
+                ) -> {
+                out.passwordId = node.autofillId
+                out.passwordWebDomain = currentDomain
+            }
             out.usernameId == null && (
                 hints.any { "username" in it || "email" in it } ||
                     "username" in idEntry || "email" in idEntry ||
                     "username" in hintText || "email" in hintText
-                ) -> out.usernameId = node.autofillId
+                ) -> {
+                out.usernameId = node.autofillId
+                out.usernameWebDomain = currentDomain
+            }
         }
         for (i in 0 until node.childCount) {
-            walk(node.getChildAt(i), out)
+            walk(node.getChildAt(i), currentDomain, out)
         }
     }
 }

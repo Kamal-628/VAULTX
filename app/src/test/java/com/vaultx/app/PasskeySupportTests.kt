@@ -4,16 +4,26 @@ import com.vaultx.app.backup.BackupArchiveCodec
 import com.vaultx.app.backup.BackupBundle
 import com.vaultx.app.passwords.PasswordVaultPayload
 import com.vaultx.app.passwords.PasswordVaultRepository
+import com.vaultx.app.passwords.PublicSuffixRules
 import com.vaultx.app.passwords.passkeys.CborEncoder
+import com.vaultx.app.passwords.passkeys.PasskeyKeystore
 import com.vaultx.app.passwords.passkeys.PasskeyProviderSupport
 import com.vaultx.app.passwords.passkeys.PasskeyRecord
 import com.vaultx.app.passwords.passkeys.PasskeyWebAuthn
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import org.json.JSONObject
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
+import org.junit.Before
 import org.junit.Test
+import java.io.File
 import java.math.BigInteger
 import java.security.KeyPairGenerator
 import java.security.Signature
@@ -21,6 +31,15 @@ import java.security.interfaces.ECPublicKey
 import java.security.spec.ECGenParameterSpec
 
 class PasskeySupportTests {
+
+    @Before
+    fun loadOfficialPsl() {
+        val pslFile = listOf(
+            File("src/main/assets/public_suffix_list.dat"),
+            File("app/src/main/assets/public_suffix_list.dat")
+        ).first { it.isFile }
+        pslFile.inputStream().use { PublicSuffixRules.loadFromStream(it) }
+    }
 
     private fun generateTestP256Pair() = KeyPairGenerator.getInstance("EC").apply {
         initialize(ECGenParameterSpec("secp256r1"))
@@ -116,21 +135,32 @@ class PasskeySupportTests {
     }
 
     @Test
-    fun rpIdAndOriginValidationBlocksMismatchesAndHttp() {
+    fun rpIdAndOriginValidationBlocksMismatchesPublicSuffixesAndMalformedOrigins() {
         val androidOrigin = PasskeyWebAuthn.computeAndroidOrigin("abc-cert".toByteArray())
         assertTrue(PasskeyWebAuthn.validateRpIdAndOrigin("example.com", androidOrigin))
         assertTrue(PasskeyWebAuthn.validateRpIdAndOrigin("example.com", "https://example.com"))
         assertTrue(PasskeyWebAuthn.validateRpIdAndOrigin("example.com", "https://login.example.com"))
+        assertTrue(PasskeyWebAuthn.validateRpIdAndOrigin("bank.co.uk", "https://bank.co.uk"))
 
         assertFalse(PasskeyWebAuthn.validateRpIdAndOrigin("example.com", "http://example.com"))
         assertFalse(PasskeyWebAuthn.validateRpIdAndOrigin("example.com", "https://evil-example.com"))
         assertFalse(PasskeyWebAuthn.validateRpIdAndOrigin("example.com", "https://attacker.org"))
+        assertFalse(PasskeyWebAuthn.validateRpIdAndOrigin("example.com", "https://user@example.com"))
+        assertFalse(PasskeyWebAuthn.validateRpIdAndOrigin("example.com", "https://evil\\x.example.com"))
+        assertFalse(PasskeyWebAuthn.validateRpIdAndOrigin("com", "https://example.com"))
+        assertFalse(PasskeyWebAuthn.validateRpIdAndOrigin("co.uk", "https://bank.co.uk"))
+        assertFalse(PasskeyWebAuthn.validateRpIdAndOrigin("example.com", "android:apk-key-hash:too-short"))
+        assertFalse(PasskeyWebAuthn.validateRpIdAndOrigin("example.com", "android:apk-key-hash:${"A".repeat(42)}="))
+        assertFalse(PasskeyWebAuthn.validateRpIdAndOrigin("example.com", ""))
+        assertFalse(PasskeyWebAuthn.validateRpIdAndOrigin("example.com", null))
         assertFalse(PasskeyWebAuthn.validateRpIdAndOrigin("https://example.com", androidOrigin))
         assertFalse(PasskeyWebAuthn.validateRpIdAndOrigin("", androidOrigin))
     }
 
     @Test
     fun createAndGetOptionsAlgorithmExcludeAndAllowFiltering() {
+        val appAOrigin = PasskeyWebAuthn.computeAndroidOrigin("app-a-cert".toByteArray())
+        val appBOrigin = PasskeyWebAuthn.computeAndroidOrigin("app-b-cert".toByteArray())
         val createJson = """
             {
               "rp": { "id": "Example.COM", "name": "Example" },
@@ -151,30 +181,50 @@ class PasskeySupportTests {
 
         val active = PasskeyRecord(
             id = "pk1", credentialIdB64Url = "cred_existing", rpId = "example.com",
-            keystoreAlias = "vaultx_pk_1111"
+            keystoreAlias = "vaultx_pk_1111", origin = appAOrigin
+        )
+        val noOrigin = PasskeyRecord(
+            id = "pk_no_origin", credentialIdB64Url = "cred_noorigin", rpId = "example.com",
+            keystoreAlias = "vaultx_pk_4444", origin = ""
         )
         val metadataOnly = PasskeyRecord(
             id = "pk2", credentialIdB64Url = "cred_meta", rpId = "example.com",
-            keystoreAlias = "vaultx_pk_2222", isBackupRestoredMetadataOnly = true
+            keystoreAlias = "vaultx_pk_2222", origin = appAOrigin, isBackupRestoredMetadataOnly = true
         )
         val deleted = PasskeyRecord(
             id = "pk3", credentialIdB64Url = "cred_del", rpId = "example.com",
-            keystoreAlias = "vaultx_pk_3333", deletedAt = 1000L
+            keystoreAlias = "vaultx_pk_3333", origin = appAOrigin, deletedAt = 1000L
         )
-        assertTrue(PasskeyWebAuthn.isExcluded(listOf(active), "example.com", createOpts.excludeCredentialIds))
-        assertFalse(PasskeyWebAuthn.isExcluded(listOf(deleted), "example.com", createOpts.excludeCredentialIds))
+        // Same caller origin matches excludeCredentials; different app MUST NOT probe existence!
+        assertTrue(PasskeyWebAuthn.isExcluded(listOf(active), "example.com", createOpts.excludeCredentialIds, appAOrigin))
+        assertFalse(PasskeyWebAuthn.isExcluded(listOf(active), "example.com", createOpts.excludeCredentialIds, appBOrigin))
+        assertFalse(PasskeyWebAuthn.isExcluded(listOf(active), "example.com", createOpts.excludeCredentialIds, null))
+        assertFalse(PasskeyWebAuthn.isExcluded(listOf(deleted), "example.com", createOpts.excludeCredentialIds, appAOrigin))
 
-        val usable = PasskeyWebAuthn.filterUsableForRp(
-            records = listOf(active, metadataOnly, deleted),
+        // Strict origin binding in filterUsableForRp
+        val usableForA = PasskeyWebAuthn.filterUsableForRp(
+            records = listOf(active, noOrigin, metadataOnly, deleted),
             rpId = "example.com",
-            allowIds = emptySet()
+            allowIds = emptySet(),
+            callerOrigin = appAOrigin
         )
-        assertEquals(listOf("pk1"), usable.map { it.id })
+        assertEquals(listOf("pk1"), usableForA.map { it.id })
+
+        val usableForB = PasskeyWebAuthn.filterUsableForRp(
+            records = listOf(active, noOrigin, metadataOnly, deleted),
+            rpId = "example.com",
+            allowIds = emptySet(),
+            callerOrigin = appBOrigin
+        )
+        assertTrue(usableForB.isEmpty())
+
+        assertTrue(PasskeyWebAuthn.filterUsableForRp(listOf(active), "example.com", emptySet(), null).isEmpty())
 
         val filtered = PasskeyWebAuthn.filterUsableForRp(
             records = listOf(active, metadataOnly),
             rpId = "example.com",
-            allowIds = setOf("other_id")
+            allowIds = setOf("other_id"),
+            callerOrigin = appAOrigin
         )
         assertTrue(filtered.isEmpty())
     }
@@ -182,6 +232,7 @@ class PasskeySupportTests {
     @Test
     fun backupPreservesPasskeyMetadataOnlyAndMarksMissingKeysUnusable() {
         val kp = generateTestP256Pair()
+        val testOrigin = PasskeyWebAuthn.computeAndroidOrigin("cert".toByteArray())
         val pk = PasskeyRecord(
             id = "pk_backup_1",
             credentialIdB64Url = "cred_backup_12345",
@@ -191,7 +242,7 @@ class PasskeySupportTests {
             userName = "demo_user",
             publicKeySpkiB64Url = PasskeyWebAuthn.b64UrlEncode(kp.public.encoded),
             keystoreAlias = "vaultx_pk_deadbeef0001020304050607",
-            origin = PasskeyWebAuthn.computeAndroidOrigin("cert".toByteArray()),
+            origin = testOrigin,
             signCount = 3L,
             isFavorite = true
         )
@@ -218,9 +269,9 @@ class PasskeySupportTests {
         assertEquals(1, newDevStats.addedPasskeys)
         assertEquals(1, newDevStats.metadataOnlyPasskeys)
         assertTrue(newDevMerged.passkeys[0].isBackupRestoredMetadataOnly)
-        assertTrue(PasskeyWebAuthn.filterUsableForRp(newDevMerged.passkeys, "github.com", emptySet()).isEmpty())
+        assertTrue(PasskeyWebAuthn.filterUsableForRp(newDevMerged.passkeys, "github.com", emptySet(), testOrigin).isEmpty())
 
-        // Restore onto ORIGINAL device (Keystore alias present) -> usable!
+        // Restore onto ORIGINAL device (Keystore alias present) -> usable ONLY for matching origin!
         val (sameDevMerged, sameDevStats) = PasswordVaultRepository.mergePayloads(
             current = PasswordVaultPayload(),
             restored = dec.passwordPayload,
@@ -229,12 +280,70 @@ class PasskeySupportTests {
         assertEquals(1, sameDevStats.addedPasskeys)
         assertEquals(0, sameDevStats.metadataOnlyPasskeys)
         assertFalse(sameDevMerged.passkeys[0].isBackupRestoredMetadataOnly)
-        assertEquals(1, PasskeyWebAuthn.filterUsableForRp(sameDevMerged.passkeys, "github.com", emptySet()).size)
+        assertEquals(1, PasskeyWebAuthn.filterUsableForRp(sameDevMerged.passkeys, "github.com", emptySet(), testOrigin).size)
+        assertTrue(
+            PasskeyWebAuthn.filterUsableForRp(
+                sameDevMerged.passkeys,
+                "github.com",
+                emptySet(),
+                PasskeyWebAuthn.computeAndroidOrigin("other-cert".toByteArray())
+            ).isEmpty()
+        )
 
         // Duplicate restore skips cleanly
         val (_, dupStats) = PasswordVaultRepository.mergePayloads(sameDevMerged, dec.passwordPayload)
         assertEquals(0, dupStats.addedPasskeys)
         assertEquals(1, dupStats.skippedPasskeys)
+    }
+
+    @Test
+    fun signCountReservationIsStrictlyMonotonicAndSafeUnderConcurrency() = runBlocking {
+        assertEquals(1L, PasswordVaultRepository.nextPasskeySignCount(0L))
+        assertEquals(10L, PasswordVaultRepository.nextPasskeySignCount(9L))
+        try {
+            PasswordVaultRepository.nextPasskeySignCount(PasswordVaultRepository.MAX_SIGN_COUNT)
+            fail("Expected rejection at uint32 MAX_SIGN_COUNT")
+        } catch (_: IllegalArgumentException) {
+            // Expected
+        }
+        try {
+            PasswordVaultRepository.nextPasskeySignCount(-1L)
+            fail("Expected rejection of negative signCount")
+        } catch (_: IllegalArgumentException) {
+            // Expected
+        }
+
+        // Simulate concurrent assertions serialized by repository Mutex (matching PasswordVaultRepository.mutate)
+        val mutex = Mutex()
+        var persistedCount = 0L
+        val reserved = (1..20).map {
+            async {
+                mutex.withLock {
+                    val next = PasswordVaultRepository.nextPasskeySignCount(persistedCount)
+                    persistedCount = next
+                    next
+                }
+            }
+        }.awaitAll()
+        assertEquals((1L..20L).toList(), reserved.sorted())
+        assertEquals(20, reserved.toSet().size)
+        assertEquals(20L, persistedCount)
+    }
+
+    @Test
+    fun signingCertificateSelectionPreservesRotationLineageAnchor() {
+        val oldest = byteArrayOf(1, 2, 3)
+        val current = byteArrayOf(4, 5, 6)
+        val multi = byteArrayOf(7, 8, 9)
+
+        // Single non-rotated app: identical
+        assertArrayEquals(current, PasskeyKeystore.selectPrimarySignerCert(false, null, listOf(current)))
+        // Rotated app: retains lineage anchor (oldest at index 0) to preserve existing passkeys
+        assertArrayEquals(oldest, PasskeyKeystore.selectPrimarySignerCert(false, listOf(current), listOf(oldest, current)))
+        // Multiple simultaneous signers: uses apkContentsSigners
+        assertArrayEquals(multi, PasskeyKeystore.selectPrimarySignerCert(true, listOf(multi), listOf(oldest)))
+        // Empty / null returns null
+        assertEquals(null, PasskeyKeystore.selectPrimarySignerCert(false, null, emptyList()))
     }
 
     @Test
