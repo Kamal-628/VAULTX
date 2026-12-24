@@ -46,7 +46,7 @@ data class BackupContentsSummary(
 
 data class BackupBundle(
     val createdAt: Long = System.currentTimeMillis(),
-    val appVersion: String = "0.2.0",
+    val appVersion: String = "1.0.0",
     val passwordPayload: PasswordVaultPayload = PasswordVaultPayload(),
     val documents: List<VaultDocument> = emptyList(),
     val documentFiles: List<BackupDocumentFileBlob> = emptyList(),

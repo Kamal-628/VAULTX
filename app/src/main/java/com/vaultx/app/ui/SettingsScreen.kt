@@ -643,7 +643,7 @@ private fun LicencesDialog(flagSecureEnabled: Boolean = true, onDismiss: () -> U
                 )
                 HorizontalDivider(color = VXColors.separator)
                 Text(
-                    "AndroidX, Jetpack Compose, Room, Biometric, Lifecycle, Google Tink, Kotlin Coroutines (Apache 2.0), and Google ML Kit Text Recognition (bundled on-device model).",
+                    "AndroidX (incl. ExifInterface), Jetpack Compose, Room, Biometric, Lifecycle, Google Tink, Kotlin Coroutines (Apache 2.0), Google ML Kit Text Recognition (bundled on-device model), and the Mozilla Public Suffix List (MPL-2.0, publicsuffix.org).",
                     style = MaterialTheme.typography.bodyMedium,
                     color = VXColors.textMuted
                 )

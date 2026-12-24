@@ -14,7 +14,8 @@ VAULTX is an offline-first Android personal document organizer, reference card w
 
 Get the latest signed production Android APK from **[GitHub Releases](https://github.com/Kamal-628/VAULTX/releases/tag/v0.2.0)**:
 
-- **Direct APK Download:** **[VAULTX-v0.2.0.apk](https://github.com/Kamal-628/VAULTX/releases/download/v0.2.0/VAULTX-v0.2.0.apk)**
+- **Latest code release:** `v1.0.0` (`versionCode = 2`) — see [CHANGELOG.md](CHANGELOG.md), [RELEASE_NOTES_v1.0.md](RELEASE_NOTES_v1.0.md), and [PRIVACY_POLICY.md](PRIVACY_POLICY.md). *(Signed `v1.0.0` APK/AAB upload awaits maintainer release signing; prior published signed APK below is `v0.2.0`.)*
+- **Published signed APK (v0.2.0):** **[VAULTX-v0.2.0.apk](https://github.com/Kamal-628/VAULTX/releases/download/v0.2.0/VAULTX-v0.2.0.apk)**
 - **SHA-256 Checksum File:** [VAULTX-v0.2.0.apk.sha256](https://github.com/Kamal-628/VAULTX/releases/download/v0.2.0/VAULTX-v0.2.0.apk.sha256)
 - **Version:** `v0.2.0` (`versionCode = 1`)
 - **APK Size:** `44.47 MiB` (`46,626,771` bytes)
@@ -90,15 +91,15 @@ Get the latest signed production Android APK from **[GitHub Releases](https://gi
 | Document organizer (11 categories, Photo Picker, PDF/image zoom, front/back pairing, SHA-256 duplicates) | **Implemented & unit-tested** | Full UI & Room persistence; manual device testing ongoing |
 | Offline OCR suggestions (bundled ML Kit Latin) | **Implemented & unit-tested** | Heuristic classifier tested; requires user confirmation |
 | Default document file encryption (Tink `AES256_GCM_HKDF_4KB`) | **Implemented & unit-tested** | Default ON for new imports; read-back SHA-256 verified before deleting originals during migration |
-| Field-level Room metadata encryption (`enc:v1:` AES-256-GCM) | **Implemented & unit-tested** | Encrypts `title`, `note`, `originalName`, and recent searches; non-destructive startup migration |
+| Field-level Room metadata & Drive pref encryption (`enc:v2:` contextual AAD) | **Implemented & unit-tested** | Encrypts `title`, `note`, `originalName`, recent searches, and Drive account metadata; dual-reads legacy `enc:v1:`/plaintext |
 | Encrypted Card Wallet (vertical carousel, 3D flip, masked numbers) | **Implemented & unit-tested** | Reference only — never stores CVV, ATM PIN, UPI PIN, or OTP |
 | Password manager, generator, audit, CSV import, TOTP (RFC 6238), Autofill | **Implemented & unit-tested** | Zero-plaintext `passwords.vaultx`; phishing-resistant Autofill matcher |
-| `FLAG_SECURE` screenshot & recents protection | **Implemented (default ON)** | Configurable in Settings |
+| `FLAG_SECURE` screenshot & recents protection | **Implemented (default ON)** | Applied to screens, sensitive dialogs, `AlertDialog`s, and bottom sheets; fail-safe `true` defaults |
 | Multi-user Google Drive backup (`drive.file` scope) | **Implemented (Testing OAuth)** | Per-account cloud namespaces; live multi-account testing & Production OAuth verification pending |
 | Android 14+ Passkeys (`CredentialProviderService`) | **Experimental (native apps only)** | Device-bound ES256 (`AndroidKeyStore`); browser web-origin passkeys are **disabled** (`EMPTY_ALLOWLIST`) |
 | Background auto-backup (WorkManager) | **Planned** | Preference toggle persists; background execution not yet wired |
 | Verified browser passkey allowlist | **Planned** | Chrome/Firefox signing certs not yet configured |
-| Release signing & Play / public OAuth verification | **Planned** | Env-var / `local.properties` signing wired; keystore & Cloud Console Production verification pending |
+| Release signing & Play / public OAuth verification | **Configured (awaiting keystore)** | `v2 + v3` signing enabled (`v1 = false`); unsigned R8 release APK & AAB verified; keystore & Cloud Console Production verification pending |
 
 ---
 
@@ -112,11 +113,12 @@ Get the latest signed production Android APK from **[GitHub Releases](https://gi
 ./gradlew -p passkey-tester clean testDebugUnitTest assembleDebug --no-daemon
 ```
 
-**Latest local verification results:**
-- **Unit tests:** `77 / 77` passed (`0` failures, `0` errors, `0` skipped) across 14 suites.
-- **Android Lint:** `0` errors, `28` warnings, `1` informational (`29` total — dependency update notices, `ModifierParameter` style, custom legacy launcher icons, `targetSdk 35`, `ExifInterface`, and `CredentialDependency` client-library notice).
-- **Debug APK:** Built cleanly (`app/build/outputs/apk/debug/app-debug.apk`, `com.vaultx.app`).
-- **Note:** Automated JVM unit tests do **not** replace instrumented on-device testing of Android Keystore TEE/StrongBox, `BiometricPrompt`, live two-account Google Drive sync, or third-party app passkey flows.
+**Latest local verification results (`v1.0.0`):**
+- **Unit tests:** `98 / 98` passed (`0` failures, `0` errors, `0` skipped) across 16 suites.
+- **Android Lint:** `0` errors, `27` warnings (`[ExifInterface]` eliminated; `lintVitalRelease` passed).
+- **Debug APK:** Built cleanly (`app/build/outputs/apk/debug/app-debug.apk`, `62M`, `com.vaultx.app`).
+- **Release APK / AAB (unsigned — R8 & resource shrinking verified):** `app-release-unsigned.apk` (`45M`) and `app-release.aab` (`26M`). Signed release build requires the maintainer's keystore; physical device smoke testing not executed in this environment.
+- **Note:** Automated JVM unit tests do **not** replace instrumented on-device testing of Android Keystore TEE/StrongBox, `BiometricPrompt`, `FLAG_SECURE` window flags, live two-account Google Drive sync, or third-party app passkey flows.
 
 ---
 
@@ -212,5 +214,5 @@ Third-party attributions and important distinctions (including Apache 2.0 librar
 ---
 
 ## Package
-- **Main app:** `com.vaultx.app` (`versionName = 0.2.0`, `minSdk = 26`, `targetSdk = 35`)
+- **Main app:** `com.vaultx.app` (`versionName = 1.0.0`, `versionCode = 2`, `minSdk = 26`, `targetSdk = 35`)
 - **Passkey Tester:** `com.vaultx.passkeytester` (`versionName = 1.0.0`, standalone)

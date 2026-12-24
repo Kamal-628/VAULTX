@@ -34,8 +34,8 @@ android {
         applicationId = "com.vaultx.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.2.0"
+        versionCode = 2
+        versionName = "1.0.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         // Public GCP project ID only (no client secret, no developer account credentials).
         // Android OAuth clients are matched automatically by Google Play Services using package name + signing SHA-1.
@@ -53,6 +53,7 @@ android {
                 storePassword = releaseStorePass
                 keyAlias = releaseKeyAlias
                 keyPassword = releaseKeyPass
+                enableV1Signing = false
                 enableV2Signing = true
                 enableV3Signing = true
             }
