@@ -1,0 +1,182 @@
+# VAULTX
+
+![VAULTX — Personal Digital Wallet | App UI Showcase](screenshots/vaultx-overview.png)
+
+*VAULTX — Personal Digital Wallet | App UI Showcase*
+
+> **Note:** The image above is a **promotional UI mockup**, not an actual captured screenshot from a running device.
+
+VAULTX is an offline-first Android personal document organizer, reference card wallet, password manager, TOTP authenticator, and device-bound passkey provider built natively with **Kotlin** and **Jetpack Compose**.
+
+---
+
+## Features
+
+### Personal Document Organizer
+- Import existing photos from Android Gallery via the **Android Photo Picker** (no broad gallery permissions required) and import PDFs/images via the Storage Access Framework.
+- **11 document categories:** Aadhaar, PAN Card, Driving Licence, Passport, Voter ID, Vehicle RC, Insurance, Bank Cards, Education Certificates, Personal Documents, and Other.
+- **On-device offline OCR** (bundled Google ML Kit Latin model) to suggest categories, front/back pairs, and flag duplicate SHA-256 imports — always requiring user confirmation.
+- Instant global search with aliases (`Aadhar`/`Aadhaar`, `DL`, `PAN`, `RC`), category & date filters, recent searches, Grid/List toggle, Favorites, and Recently Opened.
+- Front/back pairing, pinch-to-zoom & double-tap image viewer, native `PdfRenderer` PDF preview, and scoped `FileProvider` sharing (`content://` URIs backed by `cacheDir/shared/`).
+- Optional **Privacy Mode** per-file streaming encryption (`AES256_GCM_HKDF_4KB` via Tink + Android Keystore).
+
+### Encrypted Card Wallet
+- Vertical animated card carousel and spring-assisted 3D front/back card flip with subtle reflective sheen.
+- Stores reference-only bank card metadata (nickname, bank, holder, optional masked card number, expiry, network, notes, theme) inside the encrypted vault envelope.
+- **Never stores CVV, ATM PIN, UPI PIN, OTP, or internet banking passwords.**
+
+### Password Manager & Offline Authenticator
+- Zero-plaintext encrypted storage (`noBackupFilesDir/passwords.vaultx`) using AES-256-GCM + PBKDF2-HMAC-SHA256 (`310,000` iterations, random 32-byte salt, unique 12-byte nonces).
+- Logins, categories, password history, password/passphrase/PIN generator, strength & reuse audit, secure notes, Wi-Fi records, and 30-day Recently Deleted recovery.
+- Offline **RFC 6238 TOTP authenticator** with animated countdown ring.
+- **Sensitive clipboard auto-clear** (`EXTRA_IS_SENSITIVE`, 30s passwords / 20s TOTP codes).
+- Android **AutofillService** with strict host/package boundary matching (blocks phishing substring matches) and lock-session checks.
+- RFC 4180 CSV import (size & row capped) with user review before saving.
+
+### Android 14+ Passkey Provider (`CredentialProviderService`)
+- Genuine system credential provider registered via `androidx.credentials:credentials:1.5.0` for Android 14 (API 34+) devices (gracefully reports `Requires Android 14+` on API 26–33).
+- Generates **non-exportable EC P-256 (`ES256`)** keys inside `AndroidKeyStore` requiring `AUTH_BIOMETRIC_STRONG or AUTH_DEVICE_CREDENTIAL`.
+- Returns only an unlock action (`AuthenticationAction`) while locked so RP IDs and usernames are never leaked.
+- Backups carry **passkey metadata and public keys only** — private keys never leave `AndroidKeyStore`.
+
+### Multi-User Encrypted Backup & Google Drive Sync
+- Portable `VXBK` v1 encrypted `.vaultx` backup archives (PBKDF2-HMAC-SHA256 `310,000` iterations + AES-256-GCM + inner SHA-256 manifest digest) covering documents, files, front/back links, wallet cards, passwords, history, TOTP secrets, Wi-Fi records, secure notes, trash, passkey metadata, and safe non-secret preferences.
+- **Pre-backup contents summary** and **post-restore per-category report** with explicit unlock gating so locked Wallet Cards or Passwords are never silently omitted.
+- **Per-user Google Drive API v3** sync using Android's native account chooser and narrow `drive.file` scope only (visible `VAULTX Backups` folder per user's own Drive — no client secret, no shared refresh token, no developer account credentials).
+
+### Design & Animations
+- True OLED black (`#000000`) obsidian-violet glassmorphism with vibrant category accents, dark/light/system theme support, and Vaultly-inspired grouped lists.
+- Optional subtle snowfall effect, short-duration celebration bursts on completed meaningful actions (first document import, complete backup, complete restore), smooth spring-animated segmented control, and automatic pausing under **Battery Saver** or system **Reduce Motion**.
+
+---
+
+## Feature Status
+
+| Area | Status | Notes |
+| --- | :---: | --- |
+| Document organizer (11 categories, Photo Picker, PDF/image zoom, front/back pairing, SHA-256 duplicates) | **Implemented & unit-tested** | Full UI & Room persistence; manual device testing ongoing |
+| Offline OCR suggestions (bundled ML Kit Latin) | **Implemented & unit-tested** | Heuristic classifier tested; requires user confirmation |
+| Default document file encryption (Tink `AES256_GCM_HKDF_4KB`) | **Implemented & unit-tested** | Default ON for new imports; read-back SHA-256 verified before deleting originals during migration |
+| Field-level Room metadata encryption (`enc:v1:` AES-256-GCM) | **Implemented & unit-tested** | Encrypts `title`, `note`, `originalName`, and recent searches; non-destructive startup migration |
+| Encrypted Card Wallet (vertical carousel, 3D flip, masked numbers) | **Implemented & unit-tested** | Reference only — never stores CVV, ATM PIN, UPI PIN, or OTP |
+| Password manager, generator, audit, CSV import, TOTP (RFC 6238), Autofill | **Implemented & unit-tested** | Zero-plaintext `passwords.vaultx`; phishing-resistant Autofill matcher |
+| `FLAG_SECURE` screenshot & recents protection | **Implemented (default ON)** | Configurable in Settings |
+| Multi-user Google Drive backup (`drive.file` scope) | **Implemented (Testing OAuth)** | Per-account cloud namespaces; live multi-account testing & Production OAuth verification pending |
+| Android 14+ Passkeys (`CredentialProviderService`) | **Experimental (native apps only)** | Device-bound ES256 (`AndroidKeyStore`); browser web-origin passkeys are **disabled** (`EMPTY_ALLOWLIST`) |
+| Background auto-backup (WorkManager) | **Planned** | Preference toggle persists; background execution not yet wired |
+| Verified browser passkey allowlist | **Planned** | Chrome/Firefox signing certs not yet configured |
+| Release signing & Play / public OAuth verification | **Planned** | Env-var / `local.properties` signing wired; keystore & Cloud Console Production verification pending |
+
+---
+
+## Testing & Verification
+
+```bash
+# Run all unit tests, Android Lint, and build debug APK
+./gradlew clean testDebugUnitTest lintDebug assembleDebug --no-daemon
+
+# Standalone Passkey Tester app
+./gradlew -p passkey-tester clean testDebugUnitTest assembleDebug --no-daemon
+```
+
+**Latest local verification results:**
+- **Unit tests:** `77 / 77` passed (`0` failures, `0` errors, `0` skipped) across 14 suites.
+- **Android Lint:** `0` errors, `31` non-blocking warnings (dependency update notices, `ModifierParameter` style, custom legacy launcher icons, `targetSdk 35`, `ExifInterface`, and `CredentialDependency` client-library notice).
+- **Debug APK:** Built cleanly (`app/build/outputs/apk/debug/app-debug.apk`, `com.vaultx.app`).
+- **Note:** Automated JVM unit tests do **not** replace instrumented on-device testing of Android Keystore TEE/StrongBox, `BiometricPrompt`, live two-account Google Drive sync, or third-party app passkey flows.
+
+---
+
+## Architecture
+
+```text
+app/src/main/java/com/vaultx/app/
+├── authenticator/   # RFC 6238 offline TOTP engine & Codes screen
+├── backup/          # VXBK encrypted archive codec, Google Drive REST client & Identity Services auth
+├── data/            # Room DB, DAO, FileProvider helpers, Tink optional Privacy Mode codec, search & prefs
+├── ocr/             # Bundled offline ML Kit text recognition & heuristic document classifier
+├── passwords/       # Encrypted vault repository, generator, security audit, CSV importer, AutofillService
+│   └── passkeys/    # Android 14+ CredentialProviderService, WebAuthn/CBOR/COSE & Keystore EC P-256 manager
+├── security/        # PortableCrypto, VaultCrypto, PinManager (monotonic backoff), AuthSessionManager, SecureClipboard
+├── storage/         # Crash-safe AtomicFileWriter
+├── ui/              # Theme tokens, glassmorphism system, MotionEffects, Home, Documents, Search, Settings
+└── wallet/          # Reference card models, 3D flippable card faces, vertical carousel Wallet screen
+
+passkey-tester/      # Standalone companion app (com.vaultx.passkeytester) for local passkey verification
+```
+
+---
+
+## Security Information
+
+**Read carefully before storing real credentials or identity documents.**
+
+- **Not independently audited:** VAULTX has undergone automated unit tests and internal source-level security checks, **not** an independent third-party penetration test or formal cryptographic audit.
+- **Verified protections:**
+  - `passwords.vaultx` encrypts all passwords, TOTP secrets, Wi-Fi credentials, secure notes, wallet cards, and passkey metadata with AES-256-GCM and a PBKDF2-HMAC-SHA256-wrapped 256-bit random key.
+  - Android Keystore protects PIN metadata (`vaultx_pin_meta_aes_v1`), biometric vault wrapping (`vaultx_pw_bio_vk_v2`, invalidated safely on enrollment change), optional document streaming encryption (`vaultx_documents_master`), and device-bound passkey EC P-256 private keys (`vaultx_pk_*`).
+  - `android:allowBackup="false"` with all domains excluded in `backup_rules.xml` and `data_extraction_rules.xml`.
+  - No `Log.*`, `println`, `WebView`, or `file://` URI exposure in `app/src/main/java/`.
+  - `GoogleDriveClient` validates Drive IDs, escapes queries, enforces HTTPS, disables redirects, and caps download size (`128 MiB`).
+- **Known limitations:**
+  - **One local vault per app installation:** Switching Google accounts isolates cloud backup folders, history, tokens, and sync reports (`acct_<sha256>_*`), **not** local device profiles (`vaultx_organizer.db`, `vault_docs/`, and `passwords.vaultx` remain single-profile per Android OS user).
+  - **Remaining unencrypted structural database metadata:** `category`, `isFavorite`, `createdAt`, `updatedAt`, `lastAccessedAt`, `sha256`, `mime`, and `sizeBytes` remain unencrypted in app-private SQLite for indexing and duplicate detection.
+  - **Passkeys are device-bound & native-app only:** Private keys live strictly inside `AndroidKeyStore` (`BE=0, BS=0`) and are **not portable through Google Drive backups** (backups store metadata and public keys only). Browser web-origin passkeys are **disabled** (`EMPTY_ALLOWLIST`) until verified privileged browser signing certificates are configured.
+  - Release signing is wired via environment variables (`VAULTX_KEYSTORE_PATH`, `VAULTX_KEYSTORE_PASSWORD`, `VAULTX_KEY_ALIAS`, `VAULTX_KEY_PASSWORD`) or ignored `local.properties` (`vaultx.keystore.*`). Public Google Drive OAuth requires adding a release SHA-1 OAuth client ID in Google Cloud Console and moving the consent screen from Testing to Production.
+  - **Never store CVV, ATM PIN, UPI PIN, banking OTP secrets, or internet banking passwords in VAULTX.**
+
+---
+
+## Installation & Build Instructions
+
+### Prerequisites
+- JDK 17 (or Android Studio JBR)
+- Android SDK Platform 35 & Build Tools
+- Android 8.0+ device or emulator (API 26 minimum; API 34+ required for system passkeys)
+
+### Build & Run Tests
+```bash
+# Clone the repository
+git clone <your-repo-url>
+cd VAULTX
+
+# Run all unit tests and build the debug APK
+./gradlew clean testDebugUnitTest assembleDebug --no-daemon
+
+# Install on a connected Android device
+adb install -r app/build/outputs/apk/debug/app-debug.apk
+```
+
+### Standalone Passkey Tester (Optional)
+```bash
+./gradlew -p passkey-tester clean testDebugUnitTest assembleDebug --no-daemon
+adb install -r passkey-tester/app/build/outputs/apk/debug/app-debug.apk
+adb shell am start -n com.vaultx.passkeytester/.MainActivity
+```
+
+### Google Drive OAuth Configuration Note
+`app/build.gradle.kts` contains only public Android OAuth client identifiers (`DRIVE_OAUTH_PROJECT_ID` and `DRIVE_OAUTH_CLIENT_ID`) — **no client secret, refresh token, or developer account credentials**. To use your own Google Cloud project, register an Android OAuth client for package `com.vaultx.app` with your signing certificate's SHA-1 and enable the Google Drive API with scope `https://www.googleapis.com/auth/drive.file`.
+
+---
+
+## Roadmap
+
+- [ ] Configure verified privileged browser allowlist for web-origin passkeys (Chrome, Firefox, etc.)
+- [ ] Optional SQLCipher / encrypted Room metadata storage for document titles, notes, and search history
+- [ ] Release signing workflow & Play-ready OAuth Production verification
+- [ ] Background WorkManager scheduling for opt-in automatic encrypted backups
+- [ ] Instrumented on-device Android Keystore, BiometricPrompt, and Room rollback test suite
+- [ ] Independent third-party security audit before recommending real sensitive production use
+- [ ] Actual device screenshots once UI polish is finalized
+
+---
+
+## License
+
+No `LICENSE` file is currently included in this repository. All rights remain reserved by the project owner until a license is explicitly chosen and added.
+
+---
+
+## Package
+- **Main app:** `com.vaultx.app` (`versionName = 0.2.0`, `minSdk = 26`, `targetSdk = 35`)
+- **Passkey Tester:** `com.vaultx.passkeytester` (`versionName = 1.0.0`, standalone)

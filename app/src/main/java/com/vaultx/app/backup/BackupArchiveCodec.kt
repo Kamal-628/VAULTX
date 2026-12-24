@@ -1,0 +1,278 @@
+package com.vaultx.app.backup
+
+import com.vaultx.app.data.VaultDocument
+import com.vaultx.app.data.VaultDocumentFile
+import com.vaultx.app.data.VaultRepository
+import com.vaultx.app.passwords.PasswordVaultPayload
+import com.vaultx.app.passwords.PasswordVaultRepository
+import com.vaultx.app.passwords.VaultEntryType
+import com.vaultx.app.security.PortableCrypto
+import org.json.JSONArray
+import org.json.JSONObject
+
+data class BackupDocumentFileBlob(
+    val meta: VaultDocumentFile,
+    val contentBytes: ByteArray
+)
+
+/** Non-secret user preferences stored in encrypted backups (never PINs, hashes, or OAuth tokens). */
+data class BackupPreferences(
+    val themeMode: String = "DARK",
+    val preferGridView: Boolean = false,
+    val ocrEnabled: Boolean = true,
+    val lockTimeoutSeconds: Int = 0
+)
+
+/** Exact per-category inventory shown before backup and after restore. */
+data class BackupContentsSummary(
+    val documents: Int = 0,
+    val documentFiles: Int = 0,
+    val favoriteDocuments: Int = 0,
+    val walletCards: Int = 0,
+    val passwords: Int = 0,
+    val totpAccounts: Int = 0,
+    val wifiRecords: Int = 0,
+    val secureNotes: Int = 0,
+    val deletedEntries: Int = 0,
+    val passkeys: Int = 0
+) {
+    val hasPasswordVaultData: Boolean
+        get() = walletCards > 0 || passwords > 0 || totpAccounts > 0 || wifiRecords > 0 || secureNotes > 0 || deletedEntries > 0 || passkeys > 0
+}
+
+data class BackupBundle(
+    val createdAt: Long = System.currentTimeMillis(),
+    val appVersion: String = "0.2.0",
+    val passwordPayload: PasswordVaultPayload = PasswordVaultPayload(),
+    val documents: List<VaultDocument> = emptyList(),
+    val documentFiles: List<BackupDocumentFileBlob> = emptyList(),
+    val preferences: BackupPreferences? = null
+) {
+    fun summary(): BackupContentsSummary {
+        val active = passwordPayload.entries.filter { !it.isDeleted }
+        return BackupContentsSummary(
+            documents = documents.size,
+            documentFiles = documentFiles.size,
+            favoriteDocuments = documents.count { it.isFavorite },
+            walletCards = passwordPayload.walletCards.size,
+            passwords = active.count { it.type == VaultEntryType.LOGIN },
+            totpAccounts = active.count { it.type == VaultEntryType.TOTP || it.totpSecret.isNotBlank() },
+            wifiRecords = active.count { it.type == VaultEntryType.WIFI },
+            secureNotes = active.count { it.type == VaultEntryType.SECURE_NOTE },
+            deletedEntries = passwordPayload.entries.count { it.isDeleted },
+            passkeys = passwordPayload.passkeys.count { !it.isDeleted }
+        )
+    }
+}
+
+/**
+ * Portable, Keystore-independent encrypted `.vaultx` backup archive format.
+ *
+ * Security properties:
+ * - Magic header `VXBK`, version `1` (backwards-compatible with existing archives; optional `preferences`)
+ * - PBKDF2-HMAC-SHA256 (310,000 iterations default, range-checked 100k–1M on decode)
+ * - Random 32-byte salt + random 256-bit archive key + AES-256-GCM with distinct AADs
+ * - Inner SHA-256 manifest digest verified on decrypt for defense-in-depth integrity checking
+ * - Validates document file IDs against path traversal and restricts MIME types
+ */
+object BackupArchiveCodec {
+    const val FORMAT = "VXBK"
+    const val VERSION = 1
+    const val MAX_ARCHIVE_BYTES = 128 * 1024 * 1024 // 128 MiB hard cap against OOM DoS
+    val KEY_AAD = "vaultx:backup:key:v1".toByteArray(Charsets.UTF_8)
+    val DATA_AAD = "vaultx:backup:data:v1".toByteArray(Charsets.UTF_8)
+    private val ALLOWED_MIMES = setOf("application/pdf", "image/jpeg", "image/png", "image/webp")
+    private val SAFE_ID_REGEX = Regex("^[A-Za-z0-9][A-Za-z0-9._-]{0,119}$")
+
+    fun encryptBackup(
+        bundle: BackupBundle,
+        passphrase: CharArray,
+        iterations: Int = PortableCrypto.DEFAULT_ITERATIONS
+    ): ByteArray {
+        require(passphrase.size >= 8) { "Backup passphrase must be at least 8 characters." }
+        val innerJson = serializeBundle(bundle).toByteArray(Charsets.UTF_8)
+        val digestHex = VaultRepository.sha256Hex(innerJson)
+        val wrappedManifest = JSONObject()
+            .put("sha256", digestHex)
+            .put("payloadB64", PortableCrypto.b64Encode(innerJson))
+            .toString()
+            .toByteArray(Charsets.UTF_8)
+        innerJson.fill(0)
+
+        return try {
+            val (envelope, archiveKey) = PortableCrypto.sealWithNewKey(
+                plaintext = wrappedManifest,
+                password = passphrase,
+                format = FORMAT,
+                version = VERSION,
+                keyAad = KEY_AAD,
+                dataAad = DATA_AAD,
+                iterations = iterations
+            )
+            archiveKey.fill(0)
+            PasswordVaultRepository.encodeEnvelope(envelope).toByteArray(Charsets.UTF_8)
+        } finally {
+            wrappedManifest.fill(0)
+        }
+    }
+
+    fun decryptBackup(archiveBytes: ByteArray, passphrase: CharArray): BackupBundle {
+        require(archiveBytes.isNotEmpty()) { "Backup archive is empty." }
+        require(archiveBytes.size <= MAX_ARCHIVE_BYTES) { "Backup archive exceeds maximum supported size." }
+        val envelope = PasswordVaultRepository.decodeEnvelope(String(archiveBytes, Charsets.UTF_8))
+        val archiveKey = PortableCrypto.unwrapKey(
+            header = envelope.header,
+            password = passphrase,
+            expectedFormat = FORMAT,
+            keyAad = KEY_AAD
+        )
+        return try {
+            val manifestBytes = PortableCrypto.decryptPayload(envelope, archiveKey, DATA_AAD)
+            val manifestObj = JSONObject(String(manifestBytes, Charsets.UTF_8))
+            manifestBytes.fill(0)
+            val expectedSha = manifestObj.getString("sha256")
+            val payloadBytes = PortableCrypto.b64Decode(manifestObj.getString("payloadB64"))
+            val actualSha = VaultRepository.sha256Hex(payloadBytes)
+            check(expectedSha.equals(actualSha, ignoreCase = true)) {
+                "Backup integrity check failed — archive may be corrupted."
+            }
+            val bundle = deserializeBundle(String(payloadBytes, Charsets.UTF_8))
+            payloadBytes.fill(0)
+            bundle
+        } finally {
+            archiveKey.fill(0)
+        }
+    }
+
+    private fun serializeBundle(bundle: BackupBundle): String {
+        val docsArr = JSONArray()
+        bundle.documents.forEach { d ->
+            docsArr.put(
+                JSONObject()
+                    .put("id", d.id)
+                    .put("title", d.title)
+                    .put("category", d.category)
+                    .put("suggestedCategory", d.suggestedCategory ?: JSONObject.NULL)
+                    .put("ocrStatus", d.ocrStatus)
+                    .put("isFavorite", d.isFavorite)
+                    .put("lastAccessedAt", d.lastAccessedAt)
+                    .put("createdAt", d.createdAt)
+                    .put("updatedAt", d.updatedAt)
+                    .put("note", d.note)
+            )
+        }
+        val filesArr = JSONArray()
+        bundle.documentFiles.forEach { blob ->
+            val m = blob.meta
+            filesArr.put(
+                JSONObject()
+                    .put("id", m.id)
+                    .put("documentId", m.documentId)
+                    .put("role", m.role)
+                    .put("sortOrder", m.sortOrder)
+                    .put("mime", m.mime)
+                    .put("sha256", m.sha256)
+                    .put("sizeBytes", m.sizeBytes)
+                    .put("originalName", m.originalName)
+                    .put("addedAt", m.addedAt)
+                    .put("dataB64", PortableCrypto.b64Encode(blob.contentBytes))
+            )
+        }
+        val root = JSONObject()
+            .put("createdAt", bundle.createdAt)
+            .put("appVersion", bundle.appVersion)
+            .put("passwordVault", JSONObject(PasswordVaultRepository.serializePayload(bundle.passwordPayload)))
+            .put("documents", docsArr)
+            .put("documentFiles", filesArr)
+        bundle.preferences?.let { p ->
+            root.put(
+                "preferences",
+                JSONObject()
+                    .put("themeMode", p.themeMode)
+                    .put("preferGridView", p.preferGridView)
+                    .put("ocrEnabled", p.ocrEnabled)
+                    .put("lockTimeoutSeconds", p.lockTimeoutSeconds)
+            )
+        }
+        return root.toString()
+    }
+
+    private fun deserializeBundle(raw: String): BackupBundle {
+        val obj = JSONObject(raw)
+        val pwPayload = obj.optJSONObject("passwordVault")?.let {
+            PasswordVaultRepository.deserializePayload(it.toString())
+        } ?: PasswordVaultPayload()
+
+        val docsArr = obj.optJSONArray("documents") ?: JSONArray()
+        val docs = buildList {
+            for (i in 0 until docsArr.length()) {
+                val d = docsArr.getJSONObject(i)
+                add(
+                    VaultDocument(
+                        id = d.getString("id"),
+                        title = d.getString("title"),
+                        category = d.getString("category"),
+                        suggestedCategory = if (d.isNull("suggestedCategory")) null else d.optString("suggestedCategory"),
+                        ocrStatus = d.optString("ocrStatus", "NONE"),
+                        isFavorite = d.optBoolean("isFavorite", false),
+                        lastAccessedAt = d.optLong("lastAccessedAt", 0L),
+                        createdAt = d.optLong("createdAt"),
+                        updatedAt = d.optLong("updatedAt"),
+                        note = d.optString("note")
+                    )
+                )
+            }
+        }
+
+        val filesArr = obj.optJSONArray("documentFiles") ?: JSONArray()
+        val files = buildList {
+            for (i in 0 until filesArr.length()) {
+                val f = filesArr.getJSONObject(i)
+                val data = PortableCrypto.b64Decode(f.getString("dataB64"))
+                val rawId = f.getString("id")
+                require(SAFE_ID_REGEX.matches(rawId) && !rawId.contains("..")) {
+                    "Invalid file identifier in backup archive."
+                }
+                val mime = f.getString("mime")
+                require(mime in ALLOWED_MIMES) { "Unsupported MIME type in backup archive." }
+                add(
+                    BackupDocumentFileBlob(
+                        meta = VaultDocumentFile(
+                            id = rawId,
+                            documentId = f.getString("documentId"),
+                            role = f.getString("role"),
+                            sortOrder = f.optInt("sortOrder", 0),
+                            mime = mime,
+                            storageName = "$rawId.dat",
+                            sha256 = f.getString("sha256"),
+                            sizeBytes = f.optLong("sizeBytes", data.size.toLong()),
+                            isEncrypted = false,
+                            originalName = f.optString("originalName"),
+                            addedAt = f.optLong("addedAt")
+                        ),
+                        contentBytes = data
+                    )
+                )
+            }
+        }
+
+        val prefsObj = obj.optJSONObject("preferences")
+        val prefs = prefsObj?.let {
+            BackupPreferences(
+                themeMode = it.optString("themeMode", "DARK"),
+                preferGridView = it.optBoolean("preferGridView", false),
+                ocrEnabled = it.optBoolean("ocrEnabled", true),
+                lockTimeoutSeconds = it.optInt("lockTimeoutSeconds", 0).coerceAtLeast(0)
+            )
+        }
+
+        return BackupBundle(
+            createdAt = obj.optLong("createdAt"),
+            appVersion = obj.optString("appVersion", "0.2.0"),
+            passwordPayload = pwPayload,
+            documents = docs,
+            documentFiles = files,
+            preferences = prefs
+        )
+    }
+}
