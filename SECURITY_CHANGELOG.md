@@ -1,6 +1,32 @@
 # VAULTX — Security Changelog
 
-## Unreleased — Phase 11: Tier 2 Security Remediation (`VX-05`–`VX-14` + `VX-16`) (2026-12-24)
+## Phase 12: Final Security Hardening (2026-12-24)
+
+Base commit: `530e338` (Phase 10 `5fb8d6a` and Phase 11 `530e338` intact). Final security implementation milestone. No destructive migrations, no database schema changes, no broken backup formats, and `AutofillBrowserVerifier.VERIFIED_BROWSERS` remains empty.
+
+### Security Fixes Implemented
+- **VX-15 (`PortableCrypto.kt`, `PasswordVaultRepository.kt`, `BackupArchiveCodec.kt`):** Added `expectedVersion: Int? = null` check to `unwrapKey()` and enforced `VERSION = 1` across password vault and backup archive decryption. *(Raising PBKDF2 to 600k / Argon2id / v2 header-authenticated envelope deferred pending low-end device benchmarks.)*
+- **VX-17 (`VaultRepository.kt`, `VaultViewModel.kt`):** `migrateEncryption()` now returns `MigrationResult(migratedCount, missingCount, deleteFailedCount)` and checks `srcFile.delete()`. `VaultViewModel` reports accurate partial-migration warnings.
+- **VX-18 (`SecureClipboard.kt`, `VaultXApp.kt`):** Added synchronized `clearNowIfOurs(context)` cancelling pending jobs and clearing matching primary clip; invoked on both manual `lockEverything()` and background timeout expiry.
+- **VX-19 (`res/xml/network_security_config.xml` [new], `AndroidManifest.xml`):** Disabled cleartext traffic explicitly and restricted `<base-config>` trust anchors to `<certificates src="system" />` (no user CA certs).
+- **VX-20 (`GoogleDriveClient.kt`, `DriveBackupManager.kt`):** Validated `folderId` in `uploadEncryptedBackup()` and `ensureBackupFolder()` responses, blocked path separators/control chars in upload filenames, added `nextPageToken` pagination (capped at 20 pages), restricted retries with capped exponential backoff strictly to idempotent `GET`/`DELETE`, and required `NET_CAPABILITY_NOT_METERED` in `isOnWifi()`. *(Chunked streaming multipart upload deferred.)*
+- **VX-21:** Confirmed items 1–3 already fixed in Phase 10 (`5fb8d6a`); item 4 (`firstOrNull()` lineage anchor) intentionally preserved for rotated-key passkey compatibility.
+- **VX-22 (`app/build.gradle.kts`):** Enabled `enableV2Signing = true` and `enableV3Signing = true` on release signing config. *(ProGuard tightening and online dependency/`targetSdk` bumps deferred safely.)*
+- **VX-23 (`PasswordVaultRepository.kt`):** Added escalating in-memory monotonic lockout on repeated wrong master passwords in `unlock()` and `changeMasterPassword()`. *(Automatic `vaultKey` rotation deferred to preserve biometric wrappers.)*
+- **VX-24 (`MetadataCipher.kt`, `VaultRepository.kt`):** Added `preserveIfUnreadable()` so `updateDocumentMeta()` never overwrites unreadable ciphertext with `UNREADABLE_FALLBACK` unless explicitly replaced. *(Encrypting `category`/`sha256` columns deferred due to Room schema/index coupling.)*
+- **VX-25 (`DriveBackupManager.kt`):** Encrypted `drive_active_email`, per-account `last_name`, and `history` JSON in `vaultx_drive_prefs` with contextual `enc:v2:` AAD, dual-reading and upgrading legacy plaintext values cleanly.
+- **VX-26 (`CsvImporter.kt`):** Capped imported `password` length at `1024` and added validated raw Base32 TOTP import (≤ 256 chars, ≥ 10 decoded bytes).
+- **VX-27 (`PinManager.kt`):** Confirmed `migratedHash.fill(0)` fixed in Phase 11; conservative `MAX_LOCKOUT_MS` backward clock-jump clamp intentionally preserved against reboot + clock-rewind bypasses.
+- **Lint cleanup (`RecentsScreen.kt`):** Reordered `modifier` before `flagSecureEnabled`, eliminating the Phase 11 `[ModifierParameter]` warning.
+
+### Verification
+- `./gradlew testDebugUnitTest --offline --rerun-tasks`: **98 tests (+9 new in `Phase12FinalHardeningTests`), 0 failures, 0 errors, 0 skipped**.
+- `./gradlew lintDebug --offline`: **0 errors, 27 warnings** (down from 28; zero warnings in Phase 12 files).
+- `./gradlew assembleDebug --offline`: **BUILD SUCCESSFUL**.
+
+---
+
+## Phase 11: Tier 2 Security Remediation (`VX-05`–`VX-14` + `VX-16`, commit `530e338`, 2026-12-24)
 
 Base commit: `5fb8d6a` (Phase 10 HIGH fixes preserved intact). No database schema changes, breaking backup changes, browser fingerprint additions (`VERIFIED_BROWSERS` remains empty), or unrelated Tier 3 changes.
 

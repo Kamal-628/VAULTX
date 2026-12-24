@@ -6,6 +6,7 @@ import android.util.Base64
 import com.vaultx.app.passwords.passkeys.PasskeyKeystore
 import com.vaultx.app.passwords.passkeys.PasskeyRecord
 import com.vaultx.app.security.KeySecurityLevel
+import com.vaultx.app.security.PinManager
 import com.vaultx.app.security.PortableCrypto
 import com.vaultx.app.security.VaultCrypto
 import com.vaultx.app.storage.AtomicFileWriter
@@ -57,10 +58,14 @@ data class VaultMergeResult(
 class PasswordVaultRepository(
     context: Context,
     private val storeFile: File = File(context.applicationContext.noBackupFilesDir, "passwords.vaultx"),
-    private val bioCrypto: VaultCrypto = VaultCrypto(alias = "vaultx_pw_bio_vk_v2", requireUserAuth = true)
+    private val bioCrypto: VaultCrypto = VaultCrypto(alias = "vaultx_pw_bio_vk_v2", requireUserAuth = true),
+    private val monoClockMs: () -> Long = { android.os.SystemClock.elapsedRealtime() }
 ) {
     private val prefs = context.applicationContext.getSharedPreferences("vaultx_pw_meta", Context.MODE_PRIVATE)
     private val lock = Mutex()
+    private val unlockThrottleLock = Any()
+    private var failedUnlockAttempts = 0
+    private var unlockLockoutUntilMonoMs = 0L
 
     private var activeKey: ByteArray? = null
     private var activeHeader: PortableCrypto.EnvelopeHeader? = null
@@ -116,14 +121,42 @@ class PasswordVaultRepository(
     private fun isValidEnvelopeBytes(bytes: ByteArray): Boolean =
         runCatching { decodeEnvelope(String(bytes, Charsets.UTF_8)) }.isSuccess
 
+    fun remainingUnlockLockoutMs(): Long = synchronized(unlockThrottleLock) {
+        computeUnlockLockoutRemainingMs(monoClockMs(), unlockLockoutUntilMonoMs)
+    }
+
+    private fun recordUnlockFailure() = synchronized(unlockThrottleLock) {
+        failedUnlockAttempts += 1
+        val duration = PinManager.computeLockoutDurationMs(failedUnlockAttempts)
+        if (duration > 0L) {
+            unlockLockoutUntilMonoMs = monoClockMs() + duration
+        }
+    }
+
+    private fun resetUnlockFailures() = synchronized(unlockThrottleLock) {
+        failedUnlockAttempts = 0
+        unlockLockoutUntilMonoMs = 0L
+    }
+
     suspend fun unlock(masterPassword: CharArray): Boolean = withContext(Dispatchers.Default) {
         lock.withLock {
             try {
+                if (remainingUnlockLockoutMs() > 0L) return@withLock false
                 val raw = AtomicFileWriter.readBytesWithFallback(storeFile, ::isValidEnvelopeBytes) ?: return@withLock false
                 val envelope = decodeEnvelope(String(raw, Charsets.UTF_8))
                 val vk = runCatching {
-                    PortableCrypto.unwrapKey(envelope.header, masterPassword, FORMAT, KEY_AAD)
-                }.getOrNull() ?: return@withLock false
+                    PortableCrypto.unwrapKey(
+                        envelope.header,
+                        masterPassword,
+                        FORMAT,
+                        KEY_AAD,
+                        expectedVersion = VERSION
+                    )
+                }.getOrNull()
+                if (vk == null) {
+                    recordUnlockFailure()
+                    return@withLock false
+                }
                 val plain = PortableCrypto.decryptPayload(envelope, vk, DATA_AAD)
                 val parsed = purgeExpiredTrash(deserializePayload(String(plain, Charsets.UTF_8)))
                 plain.fill(0)
@@ -132,6 +165,7 @@ class PasswordVaultRepository(
                 activeHeader = envelope.header
                 _payload.value = parsed
                 _unlocked.value = true
+                resetUnlockFailures()
                 true
             } finally {
                 masterPassword.fill('\u0000')
@@ -227,10 +261,15 @@ class PasswordVaultRepository(
             lock.withLock {
                 try {
                     require(newPassword.size >= 8) { "New master password must be at least 8 characters." }
+                    if (remainingUnlockLockoutMs() > 0L) return@withLock false
                     val raw = AtomicFileWriter.readBytesWithFallback(storeFile, ::isValidEnvelopeBytes) ?: return@withLock false
                     val rawText = String(raw, Charsets.UTF_8)
                     val updatedRaw = reencryptEnvelope(rawText, currentPassword, newPassword)
-                        ?: return@withLock false
+                    if (updatedRaw == null) {
+                        recordUnlockFailure()
+                        return@withLock false
+                    }
+                    resetUnlockFailures()
                     val updatedHeader = decodeEnvelope(updatedRaw).header
                     AtomicFileWriter.writeBytes(storeFile, updatedRaw.toByteArray(Charsets.UTF_8))
                     // Preserve locked vs unlocked state: only update in-memory session when already unlocked.
@@ -459,6 +498,12 @@ class PasswordVaultRepository(
         private const val KEY_BIO_V2_IV = "bio_vk_v2_iv"
         private const val KEY_BIO_V2_CT = "bio_vk_v2_ct"
         const val MAX_SIGN_COUNT = 0xFFFFFFFFL
+
+        /** Pure monotonic lockout remaining calculator (capped to [PinManager.MAX_LOCKOUT_MS]). */
+        fun computeUnlockLockoutRemainingMs(nowMonoMs: Long, lockoutUntilMonoMs: Long): Long {
+            if (lockoutUntilMonoMs <= 0L || nowMonoMs >= lockoutUntilMonoMs) return 0L
+            return (lockoutUntilMonoMs - nowMonoMs).coerceIn(0L, PinManager.MAX_LOCKOUT_MS)
+        }
         private val PASSKEY_ALIAS_REGEX = Regex("^vaultx_pk_[a-f0-9]{16,48}$")
         private val ANDROID_PACKAGE_REGEX = Regex("^[a-z][a-z0-9_]*(?:\\.[a-z][a-z0-9_]*)+$")
 
@@ -484,7 +529,13 @@ class PasswordVaultRepository(
             require(newPassword.size >= 8) { "New master password must be at least 8 characters." }
             val envelope = decodeEnvelope(rawEnvelope)
             val vk = runCatching {
-                PortableCrypto.unwrapKey(envelope.header, currentPassword, FORMAT, KEY_AAD)
+                PortableCrypto.unwrapKey(
+                    envelope.header,
+                    currentPassword,
+                    FORMAT,
+                    KEY_AAD,
+                    expectedVersion = VERSION
+                )
             }.getOrNull() ?: return null
             val plain = try {
                 PortableCrypto.decryptPayload(envelope, vk, DATA_AAD)

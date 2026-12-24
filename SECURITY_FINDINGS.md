@@ -264,7 +264,7 @@ Every finding below is verified directly against the v0.2.0 source code (commit 
 - **Attack scenario:** Offline brute-force cracking of an exfiltrated `passwords.vaultx` or `.vaultx` backup archive runs ~2x faster than at 600,000 iterations.
 - **Impact:** Slightly lower offline brute-force resistance for weak user passphrases.
 - **Recommended fix:** Plan a backward-compatible v2 envelope format authenticating canonical header metadata in AAD and optionally raising default iterations (benchmark on target low-end devices) or adding Argon2id support. Validate `header.version == expectedVersion` in `unwrapKey()` immediately.
-- **Verification status:** Confirmed; pending approval.
+- **Verification status:** **PARTIALLY FIXED (Phase 12, 2026-12-24).** Added `expectedVersion: Int? = null` check to `PortableCrypto.unwrapKey()` and enforced `VERSION = 1` in `PasswordVaultRepository` (`unlock`, `reencryptEnvelope`) and `BackupArchiveCodec.decryptBackup()`. Covered by `Phase12FinalHardeningTests.portableCryptoUnwrapKeyEnforcesExpectedVersion`. *Deferred safely:* Raising `DEFAULT_ITERATIONS` to 600k / adding Argon2id + v2 header-authenticated envelope AAD requires low-end device benchmarking and a dedicated v2 format rollout (kept v1 intact for full backup/vault compatibility).
 
 ### VX-16 — `AtomicFileWriter` Non-Atomic `.bak` Handling & Corrupted-Primary Blindness
 - **Affected file:** [AtomicFileWriter.kt](file:///home/doom/Projects/VAULTX/app/src/main/java/com/vaultx/app/storage/AtomicFileWriter.kt#L21-L44)
@@ -278,21 +278,21 @@ Every finding below is verified directly against the v0.2.0 source code (commit 
 - **Description:** Missing source files are skipped silently while `VaultViewModel` still reports `"Privacy Mode enabled — files encrypted"`; mid-migration exceptions leave some rows encrypted and others plaintext; `srcFile.delete()` return value is ignored (leaving plaintext on disk if delete fails until next `tidy()`).
 - **Impact:** False user assurance on Privacy Mode completion or residual plaintext files.
 - **Recommended fix:** Track `missingCount` and `deleteFailedCount`, surface accurate partial-migration warnings, and check `srcFile.delete()` (scheduling retry cleanup in `tidy()`).
-- **Verification status:** Confirmed; pending approval.
+- **Verification status:** **FIXED & VERIFIED (Phase 12, 2026-12-24).** `VaultRepository.migrateEncryption()` now returns `MigrationResult(migratedCount, missingCount, deleteFailedCount)` and checks `srcFile.delete()`. `VaultViewModel.setEncryptionMode()` surfaces accurate partial-migration warnings when any file is missing or old-copy cleanup is pending. Covered by `Phase12FinalHardeningTests.migrationResultReportsMissingAndDeleteFailedCountsAccurately`.
 
 ### VX-18 — Clipboard Auto-Clear Lost on Process Death & Not Triggered on Lock
 - **Affected files:** [SecureClipboard.kt](file:///home/doom/Projects/VAULTX/app/src/main/java/com/vaultx/app/security/SecureClipboard.kt#L21-L67), [VaultXApp.kt](file:///home/doom/Projects/VAULTX/app/src/main/java/com/vaultx/app/ui/VaultXApp.kt#L116-L123)
 - **Description:** `SecureClipboard` relies solely on an in-process coroutine `delay(30_000L)`. If the app process is killed or the user taps "Lock Now", the copied password/TOTP/card number stays on the clipboard.
 - **Impact:** Extended clipboard exposure after lock or process kill.
 - **Recommended fix:** Add `clearNowIfOurs(context)` and invoke it in `lockEverything()` and background timeout lock.
-- **Verification status:** Confirmed; pending approval.
+- **Verification status:** **FIXED & VERIFIED (Phase 12, 2026-12-24).** Added synchronized `SecureClipboard.clearNowIfOurs(context)` cancelling pending jobs and clearing matching primary clip; invoked in both manual `lockEverything()` and background timeout expiry in `VaultXApp.kt`. Covered by `Phase12FinalHardeningTests.secureClipboardClearsOnlyMatchingTokenAndIsWiredToLockPaths`. (Process-death clearing remains an Android OS limitation.)
 
 ### VX-19 — Missing Explicit `network_security_config.xml`
 - **Affected file:** [AndroidManifest.xml](file:///home/doom/Projects/VAULTX/app/src/main/AndroidManifest.xml#L18-L26)
 - **Description:** While `targetSdk = 35` disables cleartext traffic by default, there is no explicit `res/xml/network_security_config.xml` pinning system-only trust anchors (excluding user-installed CA certs in release builds).
 - **Impact:** Minor defense-in-depth gap against device-level TLS interception proxies.
 - **Recommended fix:** Add `res/xml/network_security_config.xml` with `cleartextTrafficPermitted="false"` and `<certificates src="system" />` for `<base-config>`.
-- **Verification status:** Confirmed; pending approval.
+- **Verification status:** **FIXED & VERIFIED (Phase 12, 2026-12-24).** Added `app/src/main/res/xml/network_security_config.xml` (`cleartextTrafficPermitted="false"`, system trust anchors only — no user CAs) and wired `android:networkSecurityConfig="@xml/network_security_config"` in `AndroidManifest.xml`. Covered by `Phase12FinalHardeningTests.networkSecurityConfigDisablesCleartextAndPinsSystemTrustOnly`.
 
 ### VX-20 — Google Drive Client Buffering, Retry, Validation & Metered-Network Gaps
 - **Affected files:** [GoogleDriveClient.kt](file:///home/doom/Projects/VAULTX/app/src/main/java/com/vaultx/app/backup/GoogleDriveClient.kt#L132-L218), [DriveBackupManager.kt](file:///home/doom/Projects/VAULTX/app/src/main/java/com/vaultx/app/backup/DriveBackupManager.kt#L158-L164)
@@ -304,7 +304,7 @@ Every finding below is verified directly against the v0.2.0 source code (commit 
   5. `isOnWifi()` checks `TRANSPORT_WIFI` without `NET_CAPABILITY_NOT_METERED`.
 - **Impact:** OOM on large cloud backups, duplicate backup files, rate-limit hammering, minor metered-hotspot usage.
 - **Recommended fix:** Validate `folderId`, add capped exponential backoff only for idempotent `GET`/`DELETE` (or `429`/`503`), support `nextPageToken`, and stream multipart upload bodies directly to `conn.outputStream` when feasible.
-- **Verification status:** Confirmed; pending approval.
+- **Verification status:** **FIXED (Phase 12, 2026-12-24; 1 deferred).** Validated `folderId` in `uploadEncryptedBackup()` and `ensureBackupFolder()` responses, blocked path separators/control chars in upload filenames, added `nextPageToken` pagination (capped at 20 pages), restricted retries with capped exponential backoff strictly to idempotent `GET`/`DELETE` (never retrying non-idempotent `POST` uploads), and required `NET_CAPABILITY_NOT_METERED` in `DriveBackupManager.isOnWifi()`. Covered by `Phase12FinalHardeningTests.googleDriveClientValidatesFolderIdPaginatesAndSkipsPostRetries`. *Deferred:* True chunked streaming multipart upload (current payload bounded at 128 MiB; avoids breaking `DriveHttpTransport` interface).
 
 ### VX-21 — Passkey Minor Lifecycle & Signer-Selection Issues
 - **Affected files:** [PasskeyCredentialActivity.kt](file:///home/doom/Projects/VAULTX/app/src/main/java/com/vaultx/app/passwords/passkeys/PasskeyCredentialActivity.kt#L116-L117) (lines 116–117, 591–640), [PasskeyKeystore.kt](file:///home/doom/Projects/VAULTX/app/src/main/java/com/vaultx/app/passwords/passkeys/PasskeyKeystore.kt#L107-L116)
@@ -315,7 +315,7 @@ Every finding below is verified directly against the v0.2.0 source code (commit 
   4. `originFromSigningInfo()` uses `signingCertificateHistory?.firstOrNull()` (the *oldest* certificate in rotation history) rather than `lastOrNull()` (current signer) when a key has rotated.
 - **Impact:** Lost error reporting, orphaned keys, potential `signCount` regression on concurrent requests, stale rotated signing cert usage.
 - **Recommended fix:** Fix exception arg, delete key in `catch`, increment `signCount` atomically inside `PasswordVaultRepository.mutate`, and review/use current signer (`apkContentsSigners` / `lastOrNull()`).
-- **Verification status:** Confirmed; pending approval.
+- **Verification status:** **RESOLVED (Items 1–3 fixed in Phase 10 `5fb8d6a`; Item 4 intentionally preserved).** Fixed `isCreate = false` error return, Keystore key cleanup on `savePasskey()` failure, and atomic `reserveNextPasskeySignCount()`. `selectPrimarySignerCert()` intentionally keeps `firstOrNull()` lineage anchor for rotated-key passkey compatibility (covered by `PasskeySupportTests.signingCertificateSelectionPreservesRotationLineageAnchor`).
 
 ### VX-22 — Over-Broad ProGuard Rules, v2-Only APK Signing, and Outdated Dependencies
 - **Affected files:** [proguard-rules.pro](file:///home/doom/Projects/VAULTX/app/proguard-rules.pro#L1-L15), [build.gradle.kts](file:///home/doom/Projects/VAULTX/app/build.gradle.kts#L36-L116)
@@ -326,42 +326,42 @@ Every finding below is verified directly against the v0.2.0 source code (commit 
   - Release build silently produces unsigned APK when signing properties are missing (acceptable for CI, worth noting).
 - **Impact:** Larger APK, weaker obfuscation, no APK key-rotation support (v3), missed bug/security fixes in dependency patches.
 - **Recommended fix:** Tighten ProGuard rules incrementally and verify release build + runtime; enable v3 signing scheme (`enableV3Signing = true`) in `signingConfigs`; schedule routine dependency bumps with full regression testing.
-- **Verification status:** Confirmed via `apksigner` and Android Lint; pending approval.
+- **Verification status:** **PARTIALLY FIXED (Phase 12, 2026-12-24).** Enabled `enableV2Signing = true` and `enableV3Signing = true` in `app/build.gradle.kts` (`Phase12FinalHardeningTests.releaseSigningEnablesV2AndV3Schemes`). *Deferred safely:* Tightening ProGuard rules and bumping AndroidX/`targetSdk`/direct `exifinterface:1.3.7` require online dependency resolution, release build verification, and device smoke testing across Tink/ML Kit/Biometric/Credentials/GMS Auth.
 
 ### VX-23 — No Lockout on Password Vault Unlock & No Key Rotation on Master-Password Change
 - **Affected file:** [PasswordVaultRepository.kt](file:///home/doom/Projects/VAULTX/app/src/main/java/com/vaultx/app/passwords/PasswordVaultRepository.kt#L129-L134) (and lines 219–253)
 - **Description:** Repeated wrong master passwords in `PasswordVaultRepository.unlock()` are slowed only by PBKDF2 (no escalating lockout like `PinManager`). `changeMasterPassword()` re-wraps the same `vaultKey` instead of rotating it (keeps biometric wrapper working, but doesn't revoke a previously exposed `vaultKey`). Also minimum master password length is 8 chars without entropy enforcement.
 - **Impact:** Easier online guessing if an unlocked device is briefly left unattended at the Password Vault gate; no `vaultKey` rotation after password change.
 - **Recommended fix:** Add escalating in-memory/persisted lockout (optional UX tradeoff), offer optional key rotation on master-password change, and display a strength meter during vault creation recommending 12+ chars / passphrases.
-- **Verification status:** Confirmed; pending approval.
+- **Verification status:** **PARTIALLY FIXED (Phase 12, 2026-12-24).** Added escalating in-memory monotonic lockout in `PasswordVaultRepository.unlock()` and `changeMasterPassword()` (5 free attempts, then 30s→60s→120s→300s→600s cap, matching `PinManager`). Covered by `Phase12FinalHardeningTests.passwordVaultUnlockLockoutClampsAndExpiresProperly`. *Deferred:* Automatic `vaultKey` rotation on master-password change (would invalidate enrolled biometric wrappers until re-enrolled).
 
 ### VX-24 — `UNREADABLE_FALLBACK` Overwrite Hazard & Unencrypted `category` / `sha256` Columns
 - **Affected files:** [MetadataCipher.kt](file:///home/doom/Projects/VAULTX/app/src/main/java/com/vaultx/app/security/MetadataCipher.kt#L40-L47), [VaultRepository.kt](file:///home/doom/Projects/VAULTX/app/src/main/java/com/vaultx/app/data/VaultRepository.kt#L654-L669)
 - **Description:** If a field fails decryption, `MetadataCipher` returns `"[Encrypted — key unavailable]"`. Saving edits in `updateDocumentMeta()` writes that literal string back over the ciphertext. Meanwhile, `category` (e.g., `"Aadhaar"`, `"Passport"`) and `sha256` remain plaintext in SQLite.
 - **Impact:** Permanent metadata loss if edited during transient Keystore failure; minor metadata exposure on rooted device.
 - **Recommended fix:** Refuse overwriting a field whose raw stored value failed decryption unless explicitly replaced; evaluate encrypting `category` in a future schema/migration.
-- **Verification status:** Confirmed; pending approval.
+- **Verification status:** **FIXED (Phase 12, 2026-12-24; column redesign deferred).** Added `MetadataCipher.preserveIfUnreadable()` and wired it into `VaultRepository.updateDocumentMeta()` so unreadable encrypted `title`/`note` fields are never overwritten with `UNREADABLE_FALLBACK` unless explicitly replaced. Covered by `Phase12FinalHardeningTests.metadataCipherPreserveIfUnreadableProtectsCiphertextFromFallbackOverwrite`. *Deferred:* Encrypting SQLite `category`/`sha256` columns requires Room schema/index redesign.
 
 ### VX-25 — Plaintext Google Account Email & Backup File History in `vaultx_drive_prefs`
 - **Affected file:** [DriveBackupManager.kt](file:///home/doom/Projects/VAULTX/app/src/main/java/com/vaultx/app/backup/DriveBackupManager.kt#L95-L145)
 - **Description:** While OAuth access tokens are strictly in-memory, `connectedEmail` and backup filenames/timestamps/sizes are stored unencrypted in `vaultx_drive_prefs`.
 - **Impact:** Low privacy exposure under local forensic inspection.
 - **Recommended fix:** Optionally encrypt `connectedEmail` and `history` using `MetadataCipher` (with AAD) for consistency with `recent_searches_json`.
-- **Verification status:** Confirmed; pending approval.
+- **Verification status:** **FIXED (Phase 12, 2026-12-24).** `DriveBackupManager` now encrypts `drive_active_email`, per-account `last_name`, and `history` JSON in `vaultx_drive_prefs` using `MetadataCipher` with contextual `enc:v2:` AAD (`drive|active_email`, `drive|<ns>|last_name`, `drive|<ns>|history`), dual-reading and transparently upgrading legacy plaintext values.
 
 ### VX-26 — CSV Importer Missing Password Length Cap & Raw Base32 TOTP Support
 - **Affected file:** [CsvImporter.kt](file:///home/doom/Projects/VAULTX/app/src/main/java/com/vaultx/app/passwords/CsvImporter.kt#L108-L124)
 - **Description:** `password` is not capped (unlike `title`, `url`, `notes`). Also only `otpauth://` URIs are imported; raw Base32 TOTP secrets are silently ignored.
 - **Impact:** Minor memory bloat from malformed CSV cells; incomplete TOTP migration.
 - **Recommended fix:** Cap `password` to a safe limit (e.g., `.take(1024)`) and keep `parseRows` bounded (paired with **VX-08**).
-- **Verification status:** Confirmed; pending approval.
+- **Verification status:** **FIXED & VERIFIED (Phase 12, 2026-12-24).** `CsvImporter` now caps `password` at `MAX_PASSWORD_LENGTH = 1024` and supports validated raw Base32 TOTP secrets (length ≤ 256, decoded size ≥ 10 bytes). Covered by `Phase12FinalHardeningTests.csvImporterCapsPasswordLengthAndParsesValidRawBase32Totp`.
 
 ### VX-27 — Backward Clock-Jump Lockout Clamp & Unzeroed Legacy PIN Hash
 - **Affected file:** [PinManager.kt](file:///home/doom/Projects/VAULTX/app/src/main/java/com/vaultx/app/security/PinManager.kt#L92-L95) (and lines 212–228)
 - **Description:** If wall clock jumps backward after monotonic lockout expires, `computeRemainingLockoutMs()` clamps to `MAX_LOCKOUT_MS` (10 min), briefly locking out the user on legitimate NTP backward adjustments. Also `migratedHash` in legacy migration is not zeroed with `.fill(0)`.
 - **Impact:** Minor temporary lockout UX annoyance; negligible memory hygiene gap.
 - **Recommended fix:** Zero `migratedHash.fill(0)` in `finally`; when `lockoutUntilMonoMs > 0 && nowMonoMs > lockoutUntilMonoMs` on the same boot, consider trusting monotonic expiry (resetting `wall` only after confirming boot continuity).
-- **Verification status:** Confirmed; pending approval.
+- **Verification status:** **PARTIALLY FIXED (Phase 11 + Phase 12, 2026-12-24).** `migratedHash.fill(0)` in `finally` completed in Phase 11 (`530e338`). Conservative `MAX_LOCKOUT_MS` clamp on backward wall-clock jump is **intentionally preserved** (verified by `SecurityAuditRegressionTests.pinLockoutResistsForwardWallClockTamperingWhileBooted`) so reboot + clock-rewind attacks cannot bypass active lockouts without a persisted boot counter.
 
 ---
 

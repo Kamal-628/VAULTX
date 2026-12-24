@@ -101,9 +101,15 @@ object CsvImporter {
                 continue
             }
             val rawTotp = col(totpIdx)
-            val parsedTotp = if (rawTotp.startsWith("otpauth://", ignoreCase = true)) {
-                TotpEngine.parseOtpAuthUri(rawTotp)
-            } else null
+            val parsedTotp = when {
+                rawTotp.startsWith("otpauth://", ignoreCase = true) -> TotpEngine.parseOtpAuthUri(rawTotp)
+                rawTotp.isNotBlank() && rawTotp.length <= 256 -> runCatching {
+                    val clean = rawTotp.uppercase().replace(" ", "")
+                    val decoded = TotpEngine.decodeBase32(clean)
+                    if (decoded.size >= 10) com.vaultx.app.authenticator.TotpConfig(secretBase32 = clean) else null
+                }.getOrNull()
+                else -> null
+            }
 
             entries += VaultEntry(
                 type = VaultEntryType.LOGIN,
@@ -112,7 +118,7 @@ object CsvImporter {
                 url = url.take(300),
                 username = username.take(150),
                 email = email.take(150),
-                password = password,
+                password = password.take(MAX_PASSWORD_LENGTH),
                 totpSecret = parsedTotp?.secretBase32 ?: "",
                 totpDigits = parsedTotp?.digits ?: 6,
                 totpPeriod = parsedTotp?.periodSeconds ?: 30,
@@ -122,6 +128,8 @@ object CsvImporter {
         }
         return CsvImportResult(entries, skipped)
     }
+
+    const val MAX_PASSWORD_LENGTH = 1024
 
     private fun inferCategory(title: String, url: String): String {
         val hay = "$title $url".lowercase()

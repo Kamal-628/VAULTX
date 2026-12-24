@@ -67,6 +67,7 @@ import com.vaultx.app.VaultXApplication
 import com.vaultx.app.backup.BackupDialog
 import com.vaultx.app.data.DocumentCategories
 import com.vaultx.app.passwords.PasswordsScreen
+import com.vaultx.app.security.SecureClipboard
 import com.vaultx.app.wallet.WalletScreen
 import kotlinx.coroutines.launch
 import javax.crypto.Cipher
@@ -121,6 +122,7 @@ fun VaultXApp(
             pwRepo.lock()
             repo.evictMemoryCaches()
             scope.launch { repo.clearSharedCache() }
+            SecureClipboard.clearNowIfOurs(context)
             if (state.settings.appLockEnabled) vm.lockNow()
         }
 
@@ -188,6 +190,7 @@ fun VaultXApp(
                     pwRepo.lock()
                     repo.evictMemoryCaches()
                     scope.launch { repo.clearSharedCache() }
+                    SecureClipboard.clearNowIfOurs(context)
                     if (state.settings.appLockEnabled) vm.lockNow()
                 }
             }

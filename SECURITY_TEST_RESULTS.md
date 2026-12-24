@@ -1,14 +1,14 @@
 # VAULTX — Security Test Results
 
-**Updated:** 2026-12-24 (Phase 11 — Tier 2 Findings `VX-05`–`VX-14` + `VX-16` Remediated & Freshly Verified)  
-**Base Commit:** `5fb8d6a` (Phase 10 HIGH fixes `VX-01`–`VX-04`)
+**Updated:** 2026-12-24 (Phase 12 — Final Security Hardening Complete)  
+**Baseline:** `530e338` (Phase 11 Tier 2) → Phase 12 Final Hardening (`VX-15`, `VX-17`–`VX-27`)
 
 ---
 
-## 1. Unit Tests — Fresh Phase 11 Run (`./gradlew testDebugUnitTest --offline --rerun-tasks`)
+## 1. Unit Tests — Fresh Phase 12 Run (`./gradlew testDebugUnitTest --offline --rerun-tasks`)
 
 - **Command executed:** `./gradlew testDebugUnitTest --offline --rerun-tasks`
-- **Result:** `BUILD SUCCESSFUL in 24s` — exit code `0`, **26 actionable tasks: 26 executed** (forced fresh run).
+- **Result:** `BUILD SUCCESSFUL in 34s` — exit code `0`, **26 actionable tasks: 26 executed** (forced fresh run).
 - **Compiler warnings during `compileDebugKotlin`:** 2 pre-existing deprecation warnings in `VaultXAutofillService.kt:90, 96` (`Dataset.Builder.setValue` deprecated in Java). **Zero new Kotlin compiler warnings.**
 - **Fresh XML report results** (`app/build/test-results/testDebugUnitTest/`):
 
@@ -25,48 +25,46 @@
 | `GlassSecurityTests` | 4 | 0 | 0 | 0 |
 | `MultiUserDriveTests` | 2 | 0 | 0 | 0 |
 | `PasskeySupportTests` | 7 | 0 | 0 | 0 |
-| `Phase11Tier2SecurityTests` | **8** (new) | 0 | 0 | 0 |
+| `Phase11Tier2SecurityTests` | 8 | 0 | 0 | 0 |
+| `Phase12FinalHardeningTests` | **9** (new) | 0 | 0 | 0 |
 | `SearchEngineTest` | 5 | 0 | 0 | 0 |
 | `SecurityAuditRegressionTests` | 8 | 0 | 0 | 0 |
 | `VaultXUltimateTests` | 9 | 0 | 0 | 0 |
-| **Total** | **89** (+8) | **0** | **0** | **0** |
+| **Total** | **98** (+9) | **0** | **0** | **0** |
 
-### New Phase 11 Regression Tests (`Phase11Tier2SecurityTests.kt`)
-- `authSessionBoundsSuppressedBackgroundDurationAndLocksOnExpiry` (**VX-05**)
-- `noDialogOrScreenDefaultsFlagSecureEnabledToFalse` (**VX-06** — caught 3 remaining `PasswordsScreen.kt` defaults during verification, immediately fixed!)
-- `boundedStreamReaderEnforcesExactByteLimitWithoutReadingExcess` (**VX-08**)
-- `backupCodecRejectsInvalidDocIdCategoryRoleMimeHashAndSize` (**VX-09** — also updated placeholder SHA-256 fixtures in `VaultXUltimateTests`, `AuditRegressionTests`, and `FullBackupAuditTests`)
-- `metadataCipherV2BlocksCrossRowAndColumnSubstitutionAndMigratesLegacy` (**VX-11** — real `AES/GCM/NoPadding`)
-- `keystoreSecurityInspectorClassifiesApi31AndLegacyLevelsAccurately` (**VX-12**)
-- `webAuthnValidatesCanonicalOriginsIdnAndCanonicalAndroidKeyHash` (**VX-14** — with bundled official Mozilla PSL)
-- `atomicFileWriterPreservesBackupAndRecoversFromCorruptedPrimary` (**VX-16**)
+### New Phase 12 Regression Tests (`Phase12FinalHardeningTests.kt`)
+- `portableCryptoUnwrapKeyEnforcesExpectedVersion` (**VX-15**)
+- `migrationResultReportsMissingAndDeleteFailedCountsAccurately` (**VX-17**)
+- `secureClipboardClearsOnlyMatchingTokenAndIsWiredToLockPaths` (**VX-18**)
+- `networkSecurityConfigDisablesCleartextAndPinsSystemTrustOnly` (**VX-19**)
+- `googleDriveClientValidatesFolderIdPaginatesAndSkipsPostRetries` (**VX-20**)
+- `releaseSigningEnablesV2AndV3Schemes` (**VX-22**)
+- `passwordVaultUnlockLockoutClampsAndExpiresProperly` (**VX-23**)
+- `metadataCipherPreserveIfUnreadableProtectsCiphertextFromFallbackOverwrite` (**VX-24**)
+- `csvImporterCapsPasswordLengthAndParsesValidRawBase32Totp` (**VX-26**)
 
 ---
 
-## 2. Android Lint — Fresh Phase 11 Run (`./gradlew lintDebug --offline`)
+## 2. Android Lint — Fresh Phase 12 Run (`./gradlew lintDebug --offline`)
 
 - **Command executed:** `./gradlew lintDebug --offline`
-- **Result:** `BUILD SUCCESSFUL in 2m 18s` — exit code `0`, **29 actionable tasks: 8 executed, 21 up-to-date**.
-- **Report summary** (`app/build/reports/lint-results-debug.txt`): **0 errors, 28 warnings**.
-- **Notable change:** **`[ExifInterface]` warning (`VaultRepository.kt:8`) is completely eliminated (`0` occurrences).** One minor Compose style warning (`[ModifierParameter]` on `RecentsScreen.kt:45`) appeared from adding `flagSecureEnabled` before `modifier`.
-- **Pre-existing security-relevant warnings (Tier 3 — out of scope):** `[OldTargetApi]` (`targetSdk = 35`), `[CredentialDependency]`, `[GradleDependency]`.
+- **Result:** `BUILD SUCCESSFUL in 1m 19s` — exit code `0`, **29 actionable tasks: 8 executed, 21 up-to-date**.
+- **Report summary** (`app/build/reports/lint-results-debug.txt`): **0 errors, 27 warnings** (down from 28; both `[ExifInterface]` and `[ModifierParameter]` on `RecentsScreen.kt:45` eliminated; zero warnings on any Phase 12 file).
 
 ---
 
-## 3. Debug Build — Fresh Phase 11 Run (`./gradlew assembleDebug --offline`)
+## 3. Debug Build — Fresh Phase 12 Run (`./gradlew assembleDebug --offline`)
 
 - **Command executed:** `./gradlew assembleDebug --offline`
-- **Result:** `BUILD SUCCESSFUL in 1m 44s` — exit code `0`, **38 actionable tasks: 19 executed, 19 up-to-date**.
-- Note: Release APK was not rebuilt (no signing keys/release credentials modified).
+- **Result:** `BUILD SUCCESSFUL in 1m 15s` — exit code `0`, **38 actionable tasks: 3 executed, 35 up-to-date**.
+- Release APK was not rebuilt (no release signing keys/credentials touched; `enableV2Signing = true` and `enableV3Signing = true` configured).
 
 ---
 
-## 4. Remaining Security Test Gaps (Require Device / Emulator / Robolectric)
+## 4. Remaining Test Coverage Limits (Hardware / Instrumented Only)
 
-| Security Test Area | Reason / Status |
+| Area | Reason |
 |---|---|
-| `PinManager` `SharedPreferences` + Keystore concurrency & `StorageUnavailable` runtime path (**VX-13**) | Pure JVM tests cannot instantiate Android `SharedPreferences` / `AndroidKeyStore` without Robolectric or instrumentation tests. |
-| Compose `AlertDialog` / `ModalBottomSheet` runtime `WindowManager.LayoutParams.FLAG_SECURE` flag check (**VX-06**) | Source defaults verified by unit test; runtime window flag assertion requires Android device/emulator test. |
-| `KeyInfo.securityLevel` live Keystore readout (**VX-12**) | Pure classification logic verified on JVM; real TEE/StrongBox/Software reporting requires device/emulator test. |
-| `androidx.exifinterface.media.ExifInterface(InputStream)` image orientation rendering (**VX-07** / **VX-10**) | Compiles cleanly and passes Lint; pixel orientation verification requires Android instrumentation test. |
-| Biometric invalidation, `SigningInfo` runtime & Credential Manager UI | Requires Android device/emulator instrumentation tests. |
+| `PinManager` `SharedPreferences`/Keystore concurrency & `StorageUnavailable`, `DriveBackupManager` encrypted prefs runtime | Requires Robolectric or Android device/emulator instrumentation tests. |
+| Compose dialog `FLAG_SECURE` window flags, live `KeyInfo` readout, `ExifInterface(InputStream)` pixel rotation | Requires Android device/emulator runtime verification. |
+| Release R8/ProGuard shrinking & v2/v3 `apksigner` check | Requires release signing keystore + device smoke test. |

@@ -243,19 +243,26 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
                 )
             }
             try {
-                mutationLock.withLock {
+                val result = mutationLock.withLock {
                     repo.migrateEncryption(targetEncrypted) { done, total ->
                         mutable.update { it.copy(migrationDone = done, migrationTotal = total) }
                     }
                 }
                 prefs.setEncryptionEnabled(targetEncrypted)
                 if (targetEncrypted) prefs.setFlagSecureEnabled(true)
+                val statusMsg = if (result.isComplete) {
+                    if (targetEncrypted) "Privacy Mode enabled — files encrypted" else "Files switched to standard storage"
+                } else {
+                    val notes = buildList {
+                        if (result.missingCount > 0) add("${result.missingCount} missing file(s)")
+                        if (result.deleteFailedCount > 0) add("${result.deleteFailedCount} old copy cleanup pending")
+                    }.joinToString(", ")
+                    if (targetEncrypted) "Privacy Mode partially enabled ($notes)" else "Storage switched with warnings ($notes)"
+                }
                 mutable.update {
                     it.copy(
                         migrationRunning = false,
-                        message = UiMessage(
-                            text = if (targetEncrypted) "Privacy Mode enabled — files encrypted" else "Files switched to standard storage"
-                        )
+                        message = UiMessage(text = statusMsg, isError = !result.isComplete)
                     )
                 }
             } catch (e: Exception) {

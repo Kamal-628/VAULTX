@@ -53,6 +53,8 @@ android {
                 storePassword = releaseStorePass
                 keyAlias = releaseKeyAlias
                 keyPassword = releaseKeyPass
+                enableV2Signing = true
+                enableV3Signing = true
             }
         }
     }

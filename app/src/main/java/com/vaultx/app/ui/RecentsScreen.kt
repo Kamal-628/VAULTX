@@ -41,8 +41,8 @@ fun RecentsScreen(
     onClearRecents: () -> Unit,
     onPickGallery: () -> Unit,
     onPickFiles: () -> Unit,
-    flagSecureEnabled: Boolean = true,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    flagSecureEnabled: Boolean = true
 ) {
     var confirmClear by remember { mutableStateOf(false) }
 

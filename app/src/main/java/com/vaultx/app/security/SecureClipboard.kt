@@ -50,14 +50,37 @@ object SecureClipboard {
         manager.setPrimaryClip(clip)
 
         if (sensitive && clearAfterMs > 0L) {
-            lastCopiedToken = value
-            clearJob?.cancel()
-            clearJob = scope.launch {
-                delay(clearAfterMs)
-                clearIfUnchanged(manager, lastCopiedToken)
+            synchronized(this) {
+                lastCopiedToken = value
+                clearJob?.cancel()
+                clearJob = scope.launch {
+                    delay(clearAfterMs)
+                    clearIfUnchanged(manager, expectedToken())
+                }
             }
         }
     }
+
+    /**
+     * Immediately clears the clipboard if it still contains the last sensitive value copied by
+     * VAULTX (invoked on manual Lock Now and background timeout expiry).
+     */
+    fun clearNowIfOurs(context: Context) {
+        val manager = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
+        val expected = synchronized(this) {
+            clearJob?.cancel()
+            clearJob = null
+            lastCopiedToken
+        }
+        if (expected != null) {
+            clearIfUnchanged(manager, expected)
+            synchronized(this) {
+                if (lastCopiedToken == expected) lastCopiedToken = null
+            }
+        }
+    }
+
+    private fun expectedToken(): String? = synchronized(this) { lastCopiedToken }
 
     private fun clearIfUnchanged(manager: ClipboardManager, expected: String?) {
         val current = runCatching {
@@ -69,7 +92,9 @@ object SecureClipboard {
             } else {
                 manager.setPrimaryClip(ClipData.newPlainText("", ""))
             }
-            lastCopiedToken = null
+            synchronized(this) {
+                if (lastCopiedToken == expected) lastCopiedToken = null
+            }
         }
     }
 }

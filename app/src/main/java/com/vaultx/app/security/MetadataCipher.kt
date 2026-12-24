@@ -79,6 +79,22 @@ class MetadataCipher(
     }
 
     /**
+     * Prevents accidentally overwriting an unreadable encrypted field with [UNREADABLE_FALLBACK]
+     * when a user saves edits to another field during a transient Keystore failure.
+     * Returns `rawStored` intact if the user kept the fallback placeholder and decryption failed;
+     * otherwise returns [encryptIfPlain] of [newUserValue] under [contextAad].
+     */
+    fun preserveIfUnreadable(rawStored: String, newUserValue: String, contextAad: String): String {
+        if (newUserValue == UNREADABLE_FALLBACK &&
+            isEncrypted(rawStored) &&
+            decryptIfEncrypted(rawStored, contextAad) == UNREADABLE_FALLBACK
+        ) {
+            return rawStored
+        }
+        return encryptIfPlain(newUserValue, contextAad)
+    }
+
+    /**
      * Upgrades legacy plaintext or `enc:v1:` ciphertext to `enc:v2:` bound to [contextAad].
      * Returns the original [stored] string unchanged if decryption fails (never corrupts stored data).
      */

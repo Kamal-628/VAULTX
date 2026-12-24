@@ -149,9 +149,13 @@ object PortableCrypto {
         header: EnvelopeHeader,
         password: CharArray,
         expectedFormat: String,
-        keyAad: ByteArray
+        keyAad: ByteArray,
+        expectedVersion: Int? = null
     ): ByteArray {
         require(header.format == expectedFormat) { "Unexpected envelope format." }
+        if (expectedVersion != null) {
+            require(header.version == expectedVersion) { "Unsupported envelope version." }
+        }
         require(header.kdf == KDF_NAME) { "Unsupported KDF algorithm." }
         require(header.iterations in MIN_ALLOWED_ITERATIONS..MAX_ALLOWED_ITERATIONS) {
             "Unsafe KDF iteration count."

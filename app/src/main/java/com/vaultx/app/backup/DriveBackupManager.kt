@@ -8,6 +8,7 @@ import com.vaultx.app.data.VaultRepository
 import com.vaultx.app.passwords.PasswordVaultPayload
 import com.vaultx.app.passwords.PasswordVaultRepository
 import com.vaultx.app.passwords.VaultMergeResult
+import com.vaultx.app.security.MetadataCipher
 import com.vaultx.app.storage.AtomicFileWriter
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -93,9 +94,28 @@ class DriveBackupManager(
     private val driveClient: GoogleDriveClient = GoogleDriveClient()
 ) {
     private val prefs = context.applicationContext.getSharedPreferences("vaultx_drive_prefs", Context.MODE_PRIVATE)
+    private val metadataCipher = MetadataCipher.createDefault()
 
     @Volatile private var activeAccessToken: String? = null
     @Volatile private var activeTokenEmail: String? = null
+
+    private fun readEncryptedPref(key: String, contextAad: String): String? {
+        val stored = prefs.getString(key, null) ?: return null
+        if (stored.isEmpty()) return ""
+        val decoded = metadataCipher.decryptIfEncrypted(stored, contextAad)
+        if (!MetadataCipher.isEncryptedV2(stored)) {
+            val upgraded = metadataCipher.upgradeToV2IfNeeded(stored, contextAad)
+            if (upgraded != stored) {
+                prefs.edit { putString(key, upgraded) }
+            }
+        }
+        return if (decoded == MetadataCipher.UNREADABLE_FALLBACK) null else decoded
+    }
+
+    private fun writeEncryptedPref(key: String, value: String, contextAad: String) {
+        val encoded = if (value.isEmpty()) "" else metadataCipher.encryptIfPlain(value, contextAad)
+        prefs.edit { putString(key, encoded) }
+    }
 
     fun currentAccessTokenFor(email: String?): String? {
         val norm = normalizeEmail(email) ?: return null
@@ -104,14 +124,14 @@ class DriveBackupManager(
 
     fun setActiveSession(email: String, accessToken: String): String? {
         val norm = normalizeEmail(email) ?: return null
-        val previousEmail = prefs.getString(KEY_ACTIVE_EMAIL, null)
+        val previousEmail = readEncryptedPref(KEY_ACTIVE_EMAIL, EMAIL_AAD_CONTEXT)
         val staleToken = if (previousEmail != null && previousEmail != norm) {
             prefs.edit { putBoolean(KEY_AUTO_BACKUP, false) }
             activeAccessToken
         } else null
         activeTokenEmail = norm
         activeAccessToken = accessToken
-        prefs.edit { putString(KEY_ACTIVE_EMAIL, norm) }
+        writeEncryptedPref(KEY_ACTIVE_EMAIL, norm, EMAIL_AAD_CONTEXT)
         return staleToken
     }
 
@@ -121,7 +141,7 @@ class DriveBackupManager(
     }
 
     fun loadState(): DriveBackupState {
-        val email = prefs.getString(KEY_ACTIVE_EMAIL, null)
+        val email = readEncryptedPref(KEY_ACTIVE_EMAIL, EMAIL_AAD_CONTEXT)
         val hasToken = currentAccessTokenFor(email) != null
         return DriveBackupState(
             connectedEmail = email,
@@ -130,7 +150,7 @@ class DriveBackupManager(
             wifiOnly = prefs.getBoolean(KEY_WIFI_ONLY, true),
             autoBackupEnabled = if (email != null) prefs.getBoolean(KEY_AUTO_BACKUP, false) else false,
             lastBackupAt = if (email != null) prefs.getLong(acctKey(email, "last_at"), 0L) else 0L,
-            lastBackupName = if (email != null) prefs.getString(acctKey(email, "last_name"), null) else null,
+            lastBackupName = if (email != null) readEncryptedPref(acctKey(email, "last_name"), "drive|${accountNamespace(email)}|last_name") else null,
             history = if (email != null) readHistory(email) else emptyList()
         )
     }
@@ -140,7 +160,7 @@ class DriveBackupManager(
     }
 
     fun setAutoBackupEnabled(enabled: Boolean) {
-        val email = prefs.getString(KEY_ACTIVE_EMAIL, null)
+        val email = readEncryptedPref(KEY_ACTIVE_EMAIL, EMAIL_AAD_CONTEXT)
         prefs.edit { putBoolean(KEY_AUTO_BACKUP, enabled && email != null) }
     }
 
@@ -158,7 +178,8 @@ class DriveBackupManager(
         val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return false
         val network = cm.activeNetwork ?: return false
         val caps = cm.getNetworkCapabilities(network) ?: return false
-        return caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
+        return caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) &&
+            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
     }
 
     suspend fun buildEncryptedArchive(
@@ -419,8 +440,8 @@ class DriveBackupManager(
         val updatedHistory = (listOf(uploaded) + readHistory(norm).filterNot { it.id == uploaded.id }).take(20)
         prefs.edit {
             putLong(acctKey(norm, "last_at"), System.currentTimeMillis())
-            putString(acctKey(norm, "last_name"), uploaded.name)
         }
+        writeEncryptedPref(acctKey(norm, "last_name"), uploaded.name, "drive|${accountNamespace(norm)}|last_name")
         saveHistory(norm, updatedHistory)
         uploaded
     }
@@ -440,7 +461,8 @@ class DriveBackupManager(
     }
 
     private fun readHistory(normEmail: String): List<DriveBackupFile> {
-        val raw = prefs.getString(acctKey(normEmail, "history"), null) ?: return emptyList()
+        val raw = readEncryptedPref(acctKey(normEmail, "history"), "drive|${accountNamespace(normEmail)}|history")
+            ?: return emptyList()
         return runCatching {
             val arr = JSONArray(raw)
             buildList {
@@ -470,11 +492,12 @@ class DriveBackupManager(
                     .put("sizeBytes", f.sizeBytes)
             )
         }
-        prefs.edit { putString(acctKey(normEmail, "history"), arr.toString()) }
+        writeEncryptedPref(acctKey(normEmail, "history"), arr.toString(), "drive|${accountNamespace(normEmail)}|history")
     }
 
     companion object {
         private const val KEY_ACTIVE_EMAIL = "drive_active_email"
+        private const val EMAIL_AAD_CONTEXT = "drive|active_email"
         private const val KEY_WIFI_ONLY = "drive_wifi_only"
         private const val KEY_AUTO_BACKUP = "drive_auto_backup"
 

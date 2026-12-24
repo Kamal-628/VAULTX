@@ -33,6 +33,14 @@ data class ImportFileSpec(
     val sortOrder: Int
 )
 
+data class MigrationResult(
+    val migratedCount: Int = 0,
+    val missingCount: Int = 0,
+    val deleteFailedCount: Int = 0
+) {
+    val isComplete: Boolean get() = missingCount == 0 && deleteFailedCount == 0
+}
+
 /**
  * Offline-first personal document organizer repository.
  * - Stores imported images/PDFs in app-private noBackupFilesDir (never uploaded, hidden from Gallery).
@@ -141,20 +149,24 @@ class VaultRepository(context: Context) {
     suspend fun migrateEncryption(
         targetEncrypted: Boolean,
         onProgress: (done: Int, total: Int) -> Unit
-    ) = withContext(Dispatchers.IO) {
+    ): MigrationResult = withContext(Dispatchers.IO) {
         importLock.withLock {
             val all = dao.allFiles()
             val toMigrate = all.filter { it.isEncrypted != targetEncrypted }
             val total = toMigrate.size
             if (total == 0) {
                 onProgress(0, 0)
-                return@withLock
+                return@withLock MigrationResult()
             }
             var done = 0
+            var migratedCount = 0
+            var missingCount = 0
+            var deleteFailedCount = 0
             onProgress(0, total)
             for (file in toMigrate) {
                 val srcFile = File(root, file.storageName)
                 if (!srcFile.exists()) {
+                    missingCount++
                     done++
                     onProgress(done, total)
                     continue
@@ -196,10 +208,11 @@ class VaultRepository(context: Context) {
                     check(verified) { "Integrity verification failed while migrating file — original kept untouched." }
                     check(staging.renameTo(dest)) { "Could not replace stored file during migration." }
                     dao.updateFile(file.copy(storageName = dest.name, isEncrypted = targetEncrypted))
-                    if (srcFile.absolutePath != dest.absolutePath) {
-                        srcFile.delete()
+                    if (srcFile.absolutePath != dest.absolutePath && !srcFile.delete()) {
+                        deleteFailedCount++
                     }
                     evictFileFromCache(file.id)
+                    migratedCount++
                 } catch (e: Exception) {
                     staging.delete()
                     if (dest.absolutePath != srcFile.absolutePath) dest.delete()
@@ -209,6 +222,11 @@ class VaultRepository(context: Context) {
                 onProgress(done, total)
             }
             evictMemoryCaches()
+            MigrationResult(
+                migratedCount = migratedCount,
+                missingCount = missingCount,
+                deleteFailedCount = deleteFailedCount
+            )
         }
     }
 
@@ -738,14 +756,22 @@ class VaultRepository(context: Context) {
             DocumentValidation.titleError(title)?.let { error(it) }
             require(DocumentValidation.isValidCategory(category)) { "Choose a valid category." }
             val existing = dao.getDocument(id) ?: error("Document not found.")
+            val nextTitle = metadataCipher.preserveIfUnreadable(
+                rawStored = existing.title,
+                newUserValue = title.trim().take(100),
+                contextAad = docTitleAad(id)
+            )
+            val nextNote = metadataCipher.preserveIfUnreadable(
+                rawStored = existing.note,
+                newUserValue = note.trim().take(500),
+                contextAad = docNoteAad(id)
+            )
             dao.updateDocument(
-                encryptDocumentForStorage(
-                    existing.copy(
-                        title = title.trim().take(100),
-                        category = category,
-                        note = note.trim().take(500),
-                        updatedAt = System.currentTimeMillis()
-                    )
+                existing.copy(
+                    title = nextTitle,
+                    category = category,
+                    note = nextNote,
+                    updatedAt = System.currentTimeMillis()
                 )
             )
         }

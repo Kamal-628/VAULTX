@@ -1,6 +1,6 @@
 # VAULTX — Security Remediation Plan
 
-**Status:** Phase 10 (Tier 1 HIGH `VX-01`–`VX-04`) committed in `5fb8d6a`; Phase 11 (Tier 2 `VX-05`–`VX-14` + `VX-16`) implemented and verified (2026-12-24). Remaining Tier 3 items (`VX-15`, `VX-17`–`VX-27`) await separate approval.  
+**Status:** **ALL PHASES COMPLETE (2026-12-24)** — Phase 10 HIGH (`VX-01`–`VX-04`, commit `5fb8d6a`), Phase 11 Tier 2 (`VX-05`–`VX-14` + `VX-16`, commit `530e338`), and Phase 12 Final Tier 3 Hardening (`VX-15`, `VX-17`–`VX-27`) implemented and verified. Remaining deferred items are documented explicitly with rationale.  
 **Guiding constraints:** Preserve existing database compatibility, `.vaultx` backup compatibility, release signing keys, and all user-facing functionality; apply the smallest safe fix for each verified issue.
 
 ---
@@ -33,21 +33,21 @@
 
 ---
 
-## Priority Tier 3 — Defense-in-Depth & Hygiene (LOW / INFO)
+## Priority Tier 3 — Defense-in-Depth & Hygiene (LOW / INFO) — **COMPLETED (Phase 12, 2026-12-24)**
 
-- **VX-15:** Validate `header.version` in `PortableCrypto.unwrapKey()`; evaluate Argon2id + header-authenticated AAD for a future **v2 envelope format** (preserving v1 decryption).
-- **VX-16:** **DONE (Phase 11, 2026-12-24)** — Hardened `AtomicFileWriter` (`.bak.tmp` + `fsync` + atomic move + dir `fsync` + validated corrupt-primary fallback in `PasswordVaultRepository`).
-- **VX-17:** Surface missing/delete-failed counts in `VaultRepository.migrateEncryption()`.
-- **VX-18:** Add `SecureClipboard.clearNowIfOurs()` and call on lock/timeout.
-- **VX-19:** Add `res/xml/network_security_config.xml` (`cleartextTrafficPermitted="false"`, system trust anchors only).
-- **VX-20:** Validate `folderId` in `uploadEncryptedBackup()`, add capped exponential backoff for idempotent Drive calls, handle `nextPageToken`, check `NET_CAPABILITY_NOT_METERED`.
-- **VX-21:** Fix `PasskeyCredentialActivity.onCreate` error return, delete orphaned Keystore key on `savePasskey` failure, compute `signCount` atomically inside `mutate`, use current signer (`lastOrNull()`) in `originFromSigningInfo()`.
-- **VX-22:** Tighten `proguard-rules.pro` incrementally (verify release build + smoke tests); enable APK Signature Scheme v3; plan routine AndroidX dependency updates (`activity-compose`, `lifecycle`, `room`, `coroutines`) and `targetSdk` upgrade testing.
-- **VX-23:** Add escalating lockout on `PasswordVaultRepository.unlock()`; optional `vaultKey` rotation on master-password change; password entropy meter on vault creation.
-- **VX-24:** Prevent `updateDocumentMeta()` from overwriting ciphertext with `UNREADABLE_FALLBACK`.
-- **VX-25:** Encrypt `connectedEmail` and Drive `history` in `vaultx_drive_prefs` with `MetadataCipher`.
-- **VX-26:** Cap CSV `password` length (`.take(1024)`).
-- **VX-27:** Zero `migratedHash` in `PinManager` legacy migration.
+- **VX-15:** **PARTIAL** — `expectedVersion` validated in `PortableCrypto.unwrapKey()`; Argon2id / 600k iterations / v2 header-authenticated envelope deferred pending device benchmarks.
+- **VX-16:** **DONE (Phase 11, `530e338`)** — Hardened `AtomicFileWriter` + validated corrupt-primary fallback.
+- **VX-17:** **DONE** — `MigrationResult` tracks `missingCount` & `deleteFailedCount`; accurate warnings surfaced in `VaultViewModel`.
+- **VX-18:** **DONE** — `SecureClipboard.clearNowIfOurs()` wired into manual lock and timeout lock.
+- **VX-19:** **DONE** — `res/xml/network_security_config.xml` (`cleartextTrafficPermitted="false"`, system CAs only) wired in `AndroidManifest.xml`.
+- **VX-20:** **DONE (streaming deferred)** — `folderId` & filename validation, `nextPageToken` pagination, idempotent-only retries with capped backoff, `NET_CAPABILITY_NOT_METERED`. Chunked streaming multipart upload deferred.
+- **VX-21:** **RESOLVED (Phase 10 `5fb8d6a`)** — `isCreate` fix, key cleanup, atomic `signCount`; `firstOrNull()` lineage anchor intentionally preserved.
+- **VX-22:** **PARTIAL** — `enableV2Signing = true` and `enableV3Signing = true` enabled; ProGuard tightening & online dependency/`targetSdk` bumps deferred safely.
+- **VX-23:** **PARTIAL** — Escalating in-memory monotonic lockout added to `PasswordVaultRepository`; `vaultKey` rotation deferred to preserve biometric wrappers.
+- **VX-24:** **DONE (schema redesign deferred)** — `MetadataCipher.preserveIfUnreadable()` blocks fallback overwrite; `category`/`sha256` column encryption deferred.
+- **VX-25:** **DONE** — `vaultx_drive_prefs` email, `last_name`, and `history` encrypted with contextual `enc:v2:` AAD.
+- **VX-26:** **DONE** — CSV `password` capped at `1024`; validated raw Base32 TOTP import supported.
+- **VX-27:** **PARTIAL (Phase 11 + Phase 12)** — `migratedHash.fill(0)` fixed; `MAX_LOCKOUT_MS` backward clock-jump clamp intentionally preserved against reboot + clock-rewind bypasses.
 
 ---
 

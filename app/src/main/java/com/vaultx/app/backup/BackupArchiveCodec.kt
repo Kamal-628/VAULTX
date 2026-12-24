@@ -130,7 +130,8 @@ object BackupArchiveCodec {
             header = envelope.header,
             password = passphrase,
             expectedFormat = FORMAT,
-            keyAad = KEY_AAD
+            keyAad = KEY_AAD,
+            expectedVersion = VERSION
         )
         return try {
             val manifestBytes = PortableCrypto.decryptPayload(envelope, archiveKey, DATA_AAD)

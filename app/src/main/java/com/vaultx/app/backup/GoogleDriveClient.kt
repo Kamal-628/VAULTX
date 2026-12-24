@@ -82,7 +82,9 @@ data class DriveBackupFile(
  */
 class GoogleDriveClient(
     private val transport: DriveHttpTransport = HttpsDriveTransport(),
-    private val maxRetries: Int = 3
+    private val maxRetries: Int = 3,
+    private val initialBackoffMs: Long = 200L,
+    private val backoffSleeper: (Long) -> Unit = { ms -> Thread.sleep(ms) }
 ) {
     private fun checkAuthOrThrow(resp: DriveHttpResponse) {
         if (resp.statusCode == 401) {
@@ -101,7 +103,7 @@ class GoogleDriveClient(
 
         val files = JSONObject(listResp.bodyText).optJSONArray("files") ?: JSONArray()
         if (files.length() > 0) {
-            return files.getJSONObject(0).getString("id")
+            return validateDriveId(files.getJSONObject(0).getString("id"), "folder ID")
         }
 
         val metadata = JSONObject()
@@ -117,31 +119,39 @@ class GoogleDriveClient(
         )
         checkAuthOrThrow(createResp)
         check(createResp.isSuccessful) { "Could not create '$FOLDER_NAME' folder (${createResp.statusCode})." }
-        return JSONObject(createResp.bodyText).getString("id")
+        return validateDriveId(JSONObject(createResp.bodyText).getString("id"), "folder ID")
     }
 
     fun listBackups(accessToken: String, folderId: String): List<DriveBackupFile> {
         val safeFolderId = validateDriveId(folderId, "folder ID")
         val query = "'$safeFolderId' in parents and trashed = false"
         val encodedQ = URLEncoder.encode(query, "UTF-8")
-        val url = "$DRIVE_API/files?q=$encodedQ&orderBy=modifiedTime%20desc&fields=files(id,name,modifiedTime,size)"
-        val resp = executeWithRetry("GET", url, authHeaders(accessToken))
-        checkAuthOrThrow(resp)
-        check(resp.isSuccessful) { "Could not list Drive backups (${resp.statusCode})." }
-        val arr = JSONObject(resp.bodyText).optJSONArray("files") ?: JSONArray()
-        return buildList {
+        val results = mutableListOf<DriveBackupFile>()
+        var pageToken: String? = null
+        var pagesFetched = 0
+        do {
+            val tokenParam = if (!pageToken.isNullOrBlank()) {
+                "&pageToken=${URLEncoder.encode(pageToken, "UTF-8")}"
+            } else ""
+            val url = "$DRIVE_API/files?q=$encodedQ&orderBy=modifiedTime%20desc&pageSize=100$tokenParam&fields=nextPageToken,files(id,name,modifiedTime,size)"
+            val resp = executeWithRetry("GET", url, authHeaders(accessToken))
+            checkAuthOrThrow(resp)
+            check(resp.isSuccessful) { "Could not list Drive backups (${resp.statusCode})." }
+            val json = JSONObject(resp.bodyText)
+            val arr = json.optJSONArray("files") ?: JSONArray()
             for (i in 0 until arr.length()) {
                 val f = arr.getJSONObject(i)
-                add(
-                    DriveBackupFile(
-                        id = f.getString("id"),
-                        name = f.getString("name"),
-                        modifiedTime = f.optString("modifiedTime"),
-                        sizeBytes = f.optString("size", "0").toLongOrNull() ?: 0L
-                    )
+                results += DriveBackupFile(
+                    id = f.getString("id"),
+                    name = f.getString("name"),
+                    modifiedTime = f.optString("modifiedTime"),
+                    sizeBytes = f.optString("size", "0").toLongOrNull() ?: 0L
                 )
             }
-        }
+            pageToken = json.optString("nextPageToken", "").takeIf { it.isNotBlank() }
+            pagesFetched++
+        } while (pageToken != null && pagesFetched < MAX_LIST_PAGES)
+        return results
     }
 
     fun uploadEncryptedBackup(
@@ -150,11 +160,19 @@ class GoogleDriveClient(
         fileName: String,
         encryptedBytes: ByteArray
     ): DriveBackupFile {
-        require(fileName.endsWith(".vaultx")) { "Only encrypted .vaultx archives may be uploaded." }
+        val safeFolderId = validateDriveId(folderId, "folder ID")
+        require(
+            fileName.endsWith(".vaultx") &&
+                !fileName.contains('/') &&
+                !fileName.contains('\\') &&
+                !fileName.contains('\r') &&
+                !fileName.contains('\n') &&
+                !fileName.contains('\u0000')
+        ) { "Only encrypted .vaultx archives with safe filenames may be uploaded." }
         val boundary = "vaultx-${UUID.randomUUID()}"
         val metadataJson = JSONObject()
             .put("name", fileName)
-            .put("parents", JSONArray().put(folderId))
+            .put("parents", JSONArray().put(safeFolderId))
             .toString()
 
         val bodyStream = ByteArrayOutputStream()
@@ -204,9 +222,11 @@ class GoogleDriveClient(
         headers: Map<String, String>,
         body: ByteArray? = null
     ): DriveHttpResponse {
+        val isIdempotent = method.equals("GET", ignoreCase = true) || method.equals("DELETE", ignoreCase = true)
+        val attempts = if (isIdempotent) maxRetries.coerceAtLeast(1) else 1
         var lastError: Exception? = null
         var lastResponse: DriveHttpResponse? = null
-        for (attempt in 1..maxRetries) {
+        for (attempt in 1..attempts) {
             try {
                 val resp = transport.request(method, url, headers, body)
                 if (resp.isSuccessful || (resp.statusCode != 429 && resp.statusCode < 500)) {
@@ -216,6 +236,10 @@ class GoogleDriveClient(
             } catch (e: Exception) {
                 lastError = e
             }
+            if (attempt < attempts && initialBackoffMs > 0L) {
+                val delayMs = (initialBackoffMs * (1L shl (attempt - 1))).coerceAtMost(MAX_BACKOFF_MS)
+                runCatching { backoffSleeper(delayMs) }
+            }
         }
         return lastResponse ?: throw (lastError ?: IllegalStateException("Drive request failed."))
     }
@@ -224,6 +248,8 @@ class GoogleDriveClient(
         const val DRIVE_FILE_SCOPE = "https://www.googleapis.com/auth/drive.file"
         const val FOLDER_NAME = "VAULTX Backups"
         const val MAX_DOWNLOAD_BYTES = 128 * 1024 * 1024 // 128 MiB cap against OOM DoS
+        private const val MAX_LIST_PAGES = 20
+        private const val MAX_BACKOFF_MS = 2_000L
         private val DRIVE_ID_REGEX = Regex("^[A-Za-z0-9_-]{1,200}$")
         private const val FOLDER_MIME = "application/vnd.google-apps.folder"
         private const val DRIVE_API = "https://www.googleapis.com/drive/v3"
