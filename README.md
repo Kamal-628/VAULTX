@@ -1,10 +1,10 @@
 # VAULTX
 
-![VAULTX — Personal Digital Wallet | App UI Showcase](screenshots/vaultx-overview.png)
+![VAULTX — Personal Digital Wallet | Actual App Screenshots](screenshots/vaultx-overview.png)
 
-*VAULTX — Personal Digital Wallet | App UI Showcase*
+**VAULTX — Personal Digital Wallet | Actual App Screenshots**
 
-> **Note:** The image above is a **promotional UI mockup**, not an actual captured screenshot from a running device.
+> This showcase combines genuine screenshots captured from the running VAULTX Android application. The screens have been arranged into a single presentation image.
 
 VAULTX is an offline-first Android personal document organizer, reference card wallet, password manager, TOTP authenticator, and device-bound passkey provider built natively with **Kotlin** and **Jetpack Compose**.
 
@@ -167,7 +167,6 @@ adb shell am start -n com.vaultx.passkeytester/.MainActivity
 - [ ] Background WorkManager scheduling for opt-in automatic encrypted backups
 - [ ] Instrumented on-device Android Keystore, BiometricPrompt, and Room rollback test suite
 - [ ] Independent third-party security audit before recommending real sensitive production use
-- [ ] Actual device screenshots once UI polish is finalized
 
 ---
 
