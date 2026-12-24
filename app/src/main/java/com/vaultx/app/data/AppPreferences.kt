@@ -173,11 +173,14 @@ class AppPreferences(context: Context) {
 
     private fun readRecentSearches(): List<String> {
         val stored = prefs.getString(KEY_RECENT_SEARCHES, null) ?: return emptyList()
-        val raw = metadataCipher.decryptIfEncrypted(stored)
-        if (!MetadataCipher.isEncrypted(stored) && stored.isNotEmpty()) {
-            // Transparently encrypt legacy plaintext recent-search JSON on first read
-            prefs.edit { putString(KEY_RECENT_SEARCHES, metadataCipher.encryptIfPlain(stored)) }
+        val raw = metadataCipher.decryptIfEncrypted(stored, RECENT_SEARCHES_AAD_CONTEXT)
+        if (stored.isNotEmpty() && !MetadataCipher.isEncryptedV2(stored)) {
+            val upgraded = metadataCipher.upgradeToV2IfNeeded(stored, RECENT_SEARCHES_AAD_CONTEXT)
+            if (upgraded != stored) {
+                prefs.edit { putString(KEY_RECENT_SEARCHES, upgraded) }
+            }
         }
+        if (raw == MetadataCipher.UNREADABLE_FALLBACK) return emptyList()
         return runCatching {
             val array = JSONArray(raw)
             buildList {
@@ -192,12 +195,13 @@ class AppPreferences(context: Context) {
     private fun saveRecentSearches(items: List<String>) {
         val array = JSONArray()
         items.forEach { array.put(it) }
-        val encoded = if (items.isEmpty()) "" else metadataCipher.encryptIfPlain(array.toString())
+        val encoded = if (items.isEmpty()) "" else metadataCipher.encryptIfPlain(array.toString(), RECENT_SEARCHES_AAD_CONTEXT)
         prefs.edit { putString(KEY_RECENT_SEARCHES, encoded) }
         _settings.value = load()
     }
 
     companion object {
+        private const val RECENT_SEARCHES_AAD_CONTEXT = "prefs|recent_searches_json"
         private const val KEY_THEME_MODE = "theme_mode"
         private const val KEY_APP_LOCK = "app_lock_enabled"
         private const val KEY_WALLET_LOCK = "wallet_lock_enabled"

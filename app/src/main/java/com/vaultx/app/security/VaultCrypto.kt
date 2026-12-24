@@ -11,7 +11,9 @@ import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
 /**
- * Hardware-backed AES-256-GCM helper using a non-exportable Android Keystore key.
+ * AES-256-GCM helper backed by a non-exportable Android Keystore key.
+ * Actual protection level (StrongBox, TEE, or software Keystore) is inspected at runtime
+ * via [KeystoreSecurityInspector] rather than assumed.
  *
  * When [requireUserAuth] is true (used for Password Vault biometric wrapping v2):
  * - Every encrypt/decrypt operation requires a fresh BiometricPrompt BIOMETRIC_STRONG CryptoObject.
@@ -69,27 +71,35 @@ class VaultCrypto(
         }
     }
 
-    /** Creates an initialized ENCRYPT cipher for BiometricPrompt.CryptoObject. */
-    fun createEncryptCipher(): Cipher {
+    fun securityLevel(): KeySecurityLevel = KeystoreSecurityInspector.inspectSecretKey(alias)
+
+    /** Creates an initialized ENCRYPT cipher for BiometricPrompt.CryptoObject (optional AAD). */
+    fun createEncryptCipher(aad: ByteArray? = null): Cipher {
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.ENCRYPT_MODE, getOrCreateKey())
+        if (aad != null && aad.isNotEmpty()) {
+            cipher.updateAAD(aad)
+        }
         return cipher
     }
 
-    /** Creates an initialized DECRYPT cipher for BiometricPrompt.CryptoObject. Throws KeyPermanentlyInvalidatedException if biometrics changed. */
-    fun createDecryptCipher(iv: ByteArray): Cipher {
+    /** Creates an initialized DECRYPT cipher for BiometricPrompt.CryptoObject (optional AAD). Throws KeyPermanentlyInvalidatedException if biometrics changed. */
+    fun createDecryptCipher(iv: ByteArray, aad: ByteArray? = null): Cipher {
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.DECRYPT_MODE, getOrCreateKey(), GCMParameterSpec(128, iv))
+        if (aad != null && aad.isNotEmpty()) {
+            cipher.updateAAD(aad)
+        }
         return cipher
     }
 
-    fun encrypt(plain: ByteArray): Encrypted {
-        val cipher = createEncryptCipher()
+    fun encrypt(plain: ByteArray, aad: ByteArray? = null): Encrypted {
+        val cipher = createEncryptCipher(aad)
         return Encrypted(cipher.iv, cipher.doFinal(plain))
     }
 
-    fun decrypt(iv: ByteArray, ciphertext: ByteArray): ByteArray {
-        val cipher = createDecryptCipher(iv)
+    fun decrypt(iv: ByteArray, ciphertext: ByteArray, aad: ByteArray? = null): ByteArray {
+        val cipher = createDecryptCipher(iv, aad)
         return cipher.doFinal(ciphertext)
     }
 

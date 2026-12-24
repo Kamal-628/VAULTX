@@ -1,5 +1,6 @@
 package com.vaultx.app.backup
 
+import com.vaultx.app.storage.BoundedStreamReader
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
@@ -56,25 +57,13 @@ class HttpsDriveTransport(
             }
             val code = conn.responseCode
             val stream = if (code in 200..299) conn.inputStream else conn.errorStream
-            val bytes = stream?.use { readBounded(it, maxResponseBytes) } ?: ByteArray(0)
+            val bytes = stream?.use {
+                BoundedStreamReader.readBytesBounded(it, maxResponseBytes, "Drive response exceeded maximum allowed size.")
+            } ?: ByteArray(0)
             DriveHttpResponse(code, bytes)
         } finally {
             conn.disconnect()
         }
-    }
-
-    private fun readBounded(input: java.io.InputStream, maxBytes: Int): ByteArray {
-        val out = ByteArrayOutputStream()
-        val buf = ByteArray(16 * 1024)
-        var total = 0
-        while (true) {
-            val read = input.read(buf)
-            if (read < 0) break
-            total += read
-            require(total <= maxBytes) { "Drive response exceeded maximum allowed size." }
-            out.write(buf, 0, read)
-        }
-        return out.toByteArray()
     }
 }
 

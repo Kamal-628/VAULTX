@@ -1,6 +1,36 @@
 # VAULTX — Security Changelog
 
-## Unreleased — Phase 10: HIGH-Severity Security Fixes + Official PSL (2026-12-24)
+## Unreleased — Phase 11: Tier 2 Security Remediation (`VX-05`–`VX-14` + `VX-16`) (2026-12-24)
+
+Base commit: `5fb8d6a` (Phase 10 HIGH fixes preserved intact). No database schema changes, breaking backup changes, browser fingerprint additions (`VERIFIED_BROWSERS` remains empty), or unrelated Tier 3 changes.
+
+### Batch A — Locking, Screen Protection & Authentication (`VX-05`, `VX-06`, `VX-13`)
+- **VX-05 (`AuthSessionManager.kt`, `LockScreen.kt`, `VaultXApp.kt`):** Recorded monotonic `backgroundedAtMonoMs` and `suppressedAtMonoMs` on suppressed `ON_STOP` with a bounded `DEFAULT_SUPPRESS_GRACE_MS` (120s, or configured timeout when longer). Timeout expiry on resume now invokes `pwRepo.lock()`, `repo.evictMemoryCaches()`, `repo.clearSharedCache()`, and `vm.lockNow()`. Picker callbacks clear `suppressLock`.
+- **VX-06 (`GlassComponents.kt`, `VaultXApp.kt`, `WalletScreen.kt`, `PasswordsScreen.kt`, `AuthenticatorScreen.kt`, `BackupScreen.kt`, `SettingsScreen.kt`, `DocumentDetailScreen.kt`, `SearchScreen.kt`, `ImportReviewScreen.kt`, `RecentsScreen.kt`, `Components.kt`):** Changed every `flagSecureEnabled` default from `false` to `true` and applied `ProtectDialogWindow(flagSecureEnabled)` across all sensitive dialogs, `AlertDialog`s, and bottom sheets (including newly discovered `AddTotpDialog`).
+- **VX-13 (`PinManager.kt`, `VaultViewModel.kt`, `VaultXApp.kt`):** Serialized all `PinManager` operations under a private `stateLock`, added `PinVerifyResult.StorageUnavailable` (fail closed on missing/corrupted storage), zeroed `hash`/`migratedHash` in `finally`, and kept `appLockEnabled && !hasPin` locked at startup with an explicit error message instead of silently bypassing App Lock.
+
+### Batch B — Import Bounds, Backup Integrity & Image Metadata (`VX-08`, `VX-09`, `VX-10`)
+- **VX-08 (`BoundedStreamReader.kt` [new], `BackupScreen.kt`, `PasswordsScreen.kt`, `GoogleDriveClient.kt`):** Added memory-bounded `readBytesBounded()` / `readTextBounded()` (zeroing scratch buffers) and replaced unbounded `readBytes()` / `readText()` in restore and CSV import launchers.
+- **VX-09 (`BackupArchiveCodec.kt`):** Strictly validated `doc.id`, `doc.category`, `file.documentId` (regex + existence in `docs`), `file.role`, `data.size <= MAX_DOCUMENT_BYTES`, MIME magic bytes (`detectMime`), `sizeBytes`, and constant-time SHA-256 verification (`MessageDigest.isEqual`). Updated placeholder hashes in 3 unit test fixtures to real SHA-256 digests.
+- **VX-10 (`VaultRepository.kt`, `THIRD_PARTY_NOTICES.md`):** Replaced deprecated `android.media.ExifInterface` with `androidx.exifinterface.media.ExifInterface` (uses already-cached transitive `1.3.2` via `com.google.mlkit:vision-common:17.3.0` offline; `0` Lint `[ExifInterface]` warnings; explicit direct coordinate pinning deferred to next online pass). Added `exifinterface` attribution under Apache 2.0 in `THIRD_PARTY_NOTICES.md`.
+
+### Batch C — Plaintext Exposure, Contextual AAD & Keystore Assurance (`VX-07`, `VX-11`, `VX-12`)
+- **VX-07 (`VaultRepository.kt`, `DriveBackupManager.kt`):** Added bounded in-memory `readFileBytes()` for backup archive creation (zero plaintext staged in `cacheDir/preview/`, decrypted blobs zeroed in `finally`) and stream-based image/OCR decoding using `androidx.exifinterface.media.ExifInterface(InputStream)` (PDFs keep `try/finally` temp cleanup for `PdfRenderer`).
+- **VX-11 (`MetadataCipher.kt`, `VaultCrypto.kt`, `PinManager.kt`, `VaultRepository.kt`, `AppPreferences.kt`):** Introduced backward-compatible dual-read `enc:v2:` contextual AAD binding (`documents|<id>|title`, `documents|<id>|note`, `document_files|<id>|originalName`, `prefs|recent_searches_json`) while preserving `enc:v1:` and plaintext reads with non-destructive upgrade. Added optional `aad` overloads to `VaultCrypto` and versioned `pin_blob_version = 2` (`PIN_BLOB_AAD`) in `PinManager` with legacy v1 upgrade on unlock.
+- **VX-12 (`KeystoreSecurityInspector.kt` [new], `VaultCrypto.kt`, `PasskeyKeystore.kt`, `PasswordVaultRepository.kt`, `StorageCodec.kt`, `VaultXApp.kt`, `PasswordsScreen.kt`, `PasskeyCredentialActivity.kt`):** Added runtime `KeyInfo` inspection (`STRONGBOX`, `TEE`, `SOFTWARE`, `UNKNOWN`) and updated hardcoded `"hardware-backed"` claims to report actual verified Keystore protection tier.
+
+### Batch D — WebAuthn Hardening & Atomic Storage Recovery (`VX-14`, `VX-16`)
+- **VX-14 (`PasskeyWebAuthn.kt`):** Added Unicode IDN normalization via `IDN.toASCII`, strict rejection of web-origin paths (incl. `/`), queries, fragments, trailing dots, and invalid ports, plus canonical Base64URL re-encoding validation for `android:apk-key-hash:` digests.
+- **VX-16 (`AtomicFileWriter.kt`, `PasswordVaultRepository.kt`):** Replaced destructive `.bak` deletion with `.bak.tmp` → `fsync` → atomic move, atomic `Files.move(..., ATOMIC_MOVE, REPLACE_EXISTING)` with parent-directory `fsync`, empty-primary guard (never overwrites valid `.bak`), and integrity-predicate fallback (`readBytesWithFallback(storeFile, ::isValidEnvelopeBytes)`).
+
+### Verification
+- `./gradlew testDebugUnitTest --offline --rerun-tasks`: **89 tests (+8 new in `Phase11Tier2SecurityTests`), 0 failures, 0 errors, 0 skipped**.
+- `./gradlew lintDebug --offline`: **0 errors, 28 warnings** (`[ExifInterface]` eliminated; 1 minor `[ModifierParameter]` style warning on `RecentsScreen.kt:45`).
+- `./gradlew assembleDebug --offline`: **BUILD SUCCESSFUL**.
+
+---
+
+## Phase 10: HIGH-Severity Security Fixes + Official PSL (commit `5fb8d6a`, 2026-12-24)
 
 No database schemas, backup formats, encrypted file formats, signing keys, release credentials, or Tier 2/3 items were modified.
 

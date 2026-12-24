@@ -184,12 +184,8 @@ class DriveBackupManager(
 
         docFiles.forEach { file ->
             try {
-                val temp = docRepo.readableTempFile(file, share = false)
-                try {
-                    blobs += BackupDocumentFileBlob(file, temp.readBytes())
-                } finally {
-                    temp.delete()
-                }
+                // Decrypt strictly in memory with hard size cap — never stage plaintext in cacheDir/preview/.
+                blobs += BackupDocumentFileBlob(file, docRepo.readFileBytes(file))
             } catch (e: Exception) {
                 failedFiles += "File ${file.originalName.ifBlank { file.id }} unreadable (${e.message ?: "error"})"
             }
@@ -203,7 +199,11 @@ class DriveBackupManager(
             documentFiles = blobs,
             preferences = preferences
         )
-        val encrypted = BackupArchiveCodec.encryptBackup(bundle, passphrase)
+        val encrypted = try {
+            BackupArchiveCodec.encryptBackup(bundle, passphrase)
+        } finally {
+            blobs.forEach { it.contentBytes.fill(0) }
+        }
         val stamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
         BackupBuildResult(
             fileName = "vaultx-backup-$stamp.vaultx",

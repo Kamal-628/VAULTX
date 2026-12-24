@@ -36,7 +36,7 @@ class TinkStorageCodec(context: Context) : StorageCodec {
             .withMasterKeyUri("android-keystore://vaultx_documents_master")
             .build()
         check(keyset.isUsingKeystore) {
-            "Hardware-backed key storage is unavailable on this device."
+            "Android Keystore protection is unavailable on this device."
         }
         keyset.keysetHandle.getPrimitive(RegistryConfiguration.get(), StreamingAead::class.java)
     }

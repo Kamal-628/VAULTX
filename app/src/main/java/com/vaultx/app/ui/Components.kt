@@ -412,6 +412,7 @@ fun EmptyOrganizerCard(
 @Composable
 fun DeleteConfirmDialog(
     title: String,
+    flagSecureEnabled: Boolean = true,
     onDismiss: () -> Unit,
     onConfirm: () -> Unit
 ) {
@@ -419,7 +420,10 @@ fun DeleteConfirmDialog(
         onDismissRequest = onDismiss,
         containerColor = SurfaceDark,
         icon = { Icon(Icons.Rounded.DeleteOutline, contentDescription = null, tint = DangerRed) },
-        title = { Text("Remove \"$title\"?", color = TextPrimary) },
+        title = {
+            ProtectDialogWindow(flagSecureEnabled)
+            Text("Remove \"$title\"?", color = TextPrimary)
+        },
         text = {
             Text(
                 "This removes the saved copy from VAULTX. Your original photo or file outside the app stays untouched.",

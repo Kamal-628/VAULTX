@@ -75,7 +75,7 @@ fun ImportReviewDialog(
     session: ImportSession,
     repository: VaultRepository,
     busy: Boolean,
-    flagSecureEnabled: Boolean = false,
+    flagSecureEnabled: Boolean = true,
     onUpdateItem: (Int, (StagedImportItem) -> StagedImportItem) -> Unit,
     onApplyPair: (Int, Int, String) -> Unit,
     onDismissPair: (PairCandidate) -> Unit,

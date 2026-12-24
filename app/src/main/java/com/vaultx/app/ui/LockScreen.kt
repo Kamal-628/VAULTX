@@ -55,7 +55,7 @@ fun LockOnBackground(
     timeoutSeconds: Int,
     suppressLock: Boolean,
     onClearSuppress: () -> Unit,
-    onBackgrounded: () -> Unit,
+    onBackgrounded: (suppressed: Boolean) -> Unit,
     onResumed: (timeoutSeconds: Int) -> Unit
 ) {
     val owner = LocalLifecycleOwner.current
@@ -70,10 +70,12 @@ fun LockOnBackground(
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
                 Lifecycle.Event.ON_STOP -> {
-                    if (currentSuppress) {
+                    val wasSuppressed = currentSuppress
+                    if (wasSuppressed) {
                         currentClear()
-                    } else if (currentEnabled) {
-                        currentBackgrounded()
+                    }
+                    if (currentEnabled) {
+                        currentBackgrounded(wasSuppressed)
                     }
                 }
                 Lifecycle.Event.ON_START -> {

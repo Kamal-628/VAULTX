@@ -104,7 +104,7 @@ import kotlin.math.min
 fun DocumentDetailDialog(
     item: DocumentWithFiles,
     repository: VaultRepository,
-    flagSecureEnabled: Boolean = false,
+    flagSecureEnabled: Boolean = true,
     onClose: () -> Unit,
     onToggleFavorite: () -> Unit,
     onUpdateMeta: (String, String, String) -> Unit,
@@ -415,6 +415,7 @@ fun DocumentDetailDialog(
             initialTitle = item.document.title,
             initialCategory = item.document.category,
             initialNote = item.document.note,
+            flagSecureEnabled = flagSecureEnabled,
             onDismiss = { showEdit = false },
             onSave = { title, category, note ->
                 onUpdateMeta(title, category, note)
@@ -430,7 +431,10 @@ fun DocumentDetailDialog(
         AlertDialog(
             onDismissRequest = { showInfo = false },
             containerColor = SurfaceDark,
-            title = { Text("Document Info", color = TextPrimary) },
+            title = {
+                ProtectDialogWindow(flagSecureEnabled)
+                Text("Document Info", color = TextPrimary)
+            },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     InfoRow("Name", item.document.title)
@@ -472,6 +476,7 @@ fun DocumentDetailDialog(
     if (showDelete) {
         DeleteConfirmDialog(
             title = item.document.title,
+            flagSecureEnabled = flagSecureEnabled,
             onDismiss = { showDelete = false },
             onConfirm = {
                 showDelete = false
@@ -484,7 +489,10 @@ fun DocumentDetailDialog(
         AlertDialog(
             onDismissRequest = { showShareChooser = false },
             containerColor = SurfaceDark,
-            title = { Text("Share ${item.document.title}", color = TextPrimary) },
+            title = {
+                ProtectDialogWindow(flagSecureEnabled)
+                Text("Share ${item.document.title}", color = TextPrimary)
+            },
             text = {
                 Text(
                     "Choose whether to share only the visible side/page or all ${ordered.size} files using a temporary secure link.",
@@ -622,7 +630,7 @@ private fun FullscreenZoomViewer(
     file: VaultDocumentFile,
     initialPage: Int,
     repository: VaultRepository,
-    flagSecureEnabled: Boolean = false,
+    flagSecureEnabled: Boolean = true,
     onDismiss: () -> Unit
 ) {
     var page by rememberSaveable(file.id) { mutableIntStateOf(initialPage) }
@@ -758,6 +766,7 @@ private fun EditDocumentDialog(
     initialTitle: String,
     initialCategory: String,
     initialNote: String,
+    flagSecureEnabled: Boolean = true,
     onDismiss: () -> Unit,
     onSave: (String, String, String) -> Unit
 ) {
@@ -768,7 +777,10 @@ private fun EditDocumentDialog(
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = SurfaceDark,
-        title = { Text("Edit Document", color = TextPrimary) },
+        title = {
+            ProtectDialogWindow(flagSecureEnabled)
+            Text("Edit Document", color = TextPrimary)
+        },
         text = {
             Column(
                 modifier = Modifier.verticalScroll(rememberScrollState()),

@@ -781,27 +781,30 @@ fun GlassNavigationBar(
     }
 }
 
-/** Frosted glass ModalBottomSheet with consistent rounding & spring feel. */
+/** Frosted glass ModalBottomSheet with consistent rounding, spring feel & FLAG_SECURE protection. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun GlassBottomSheet(
     onDismissRequest: () -> Unit,
+    flagSecureEnabled: Boolean = true,
     content: @Composable ColumnScope.() -> Unit
 ) {
     ModalBottomSheet(
         onDismissRequest = onDismissRequest,
         containerColor = VXColors.surface,
         shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
-        scrimColor = VXColors.scrim,
-        content = content
-    )
+        scrimColor = VXColors.scrim
+    ) {
+        ProtectDialogWindow(flagSecureEnabled)
+        content()
+    }
 }
 
 /** Full-screen or centered frosted glass dialog that always applies FLAG_SECURE protection when enabled. */
 @Composable
 fun GlassDialog(
     onDismissRequest: () -> Unit,
-    flagSecureEnabled: Boolean = false,
+    flagSecureEnabled: Boolean = true,
     fullScreen: Boolean = true,
     content: @Composable () -> Unit
 ) {

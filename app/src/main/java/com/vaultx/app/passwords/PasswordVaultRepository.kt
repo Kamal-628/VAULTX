@@ -5,6 +5,7 @@ import androidx.core.content.edit
 import android.util.Base64
 import com.vaultx.app.passwords.passkeys.PasskeyKeystore
 import com.vaultx.app.passwords.passkeys.PasskeyRecord
+import com.vaultx.app.security.KeySecurityLevel
 import com.vaultx.app.security.PortableCrypto
 import com.vaultx.app.security.VaultCrypto
 import com.vaultx.app.storage.AtomicFileWriter
@@ -79,6 +80,8 @@ class PasswordVaultRepository(
     fun hasBiometricKey(): Boolean =
         prefs.contains(KEY_BIO_V2_IV) && prefs.contains(KEY_BIO_V2_CT)
 
+    fun biometricKeySecurityLevel(): KeySecurityLevel = bioCrypto.securityLevel()
+
     fun hasLegacyBiometricKey(): Boolean =
         !hasBiometricKey() && prefs.contains(KEY_BIO_IV) && prefs.contains(KEY_BIO_CT)
 
@@ -110,10 +113,13 @@ class PasswordVaultRepository(
         }
     }
 
+    private fun isValidEnvelopeBytes(bytes: ByteArray): Boolean =
+        runCatching { decodeEnvelope(String(bytes, Charsets.UTF_8)) }.isSuccess
+
     suspend fun unlock(masterPassword: CharArray): Boolean = withContext(Dispatchers.Default) {
         lock.withLock {
             try {
-                val raw = AtomicFileWriter.readBytesWithFallback(storeFile) ?: return@withLock false
+                val raw = AtomicFileWriter.readBytesWithFallback(storeFile, ::isValidEnvelopeBytes) ?: return@withLock false
                 val envelope = decodeEnvelope(String(raw, Charsets.UTF_8))
                 val vk = runCatching {
                     PortableCrypto.unwrapKey(envelope.header, masterPassword, FORMAT, KEY_AAD)
@@ -199,7 +205,7 @@ class PasswordVaultRepository(
     suspend fun unlockWithBiometricCipher(cipher: Cipher): Boolean = withContext(Dispatchers.Default) {
         lock.withLock {
             val ctB64 = prefs.getString(KEY_BIO_V2_CT, null) ?: return@withLock false
-            val raw = AtomicFileWriter.readBytesWithFallback(storeFile) ?: return@withLock false
+            val raw = AtomicFileWriter.readBytesWithFallback(storeFile, ::isValidEnvelopeBytes) ?: return@withLock false
             runCatching {
                 val envelope = decodeEnvelope(String(raw, Charsets.UTF_8))
                 val vk = cipher.doFinal(Base64.decode(ctB64, Base64.NO_WRAP))
@@ -221,7 +227,7 @@ class PasswordVaultRepository(
             lock.withLock {
                 try {
                     require(newPassword.size >= 8) { "New master password must be at least 8 characters." }
-                    val raw = AtomicFileWriter.readBytesWithFallback(storeFile) ?: return@withLock false
+                    val raw = AtomicFileWriter.readBytesWithFallback(storeFile, ::isValidEnvelopeBytes) ?: return@withLock false
                     val rawText = String(raw, Charsets.UTF_8)
                     val updatedRaw = reencryptEnvelope(rawText, currentPassword, newPassword)
                         ?: return@withLock false

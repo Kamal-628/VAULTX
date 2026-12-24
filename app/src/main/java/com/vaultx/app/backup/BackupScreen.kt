@@ -65,6 +65,7 @@ import com.vaultx.app.data.VaultRepository
 import com.vaultx.app.data.readableSize
 import com.vaultx.app.passwords.PasswordVaultRepository
 import com.vaultx.app.passwords.VaultEntryType
+import com.vaultx.app.storage.BoundedStreamReader
 import com.vaultx.app.ui.GlassButton
 import com.vaultx.app.ui.GlassCard
 import com.vaultx.app.ui.GlassDialog
@@ -72,6 +73,7 @@ import com.vaultx.app.ui.GlassSettingsRow
 import com.vaultx.app.ui.GlassStatusBadge
 import com.vaultx.app.ui.InsetHairline
 import com.vaultx.app.ui.InsetSectionHeader
+import com.vaultx.app.ui.ProtectDialogWindow
 import com.vaultx.app.ui.VXColors
 import com.vaultx.app.ui.VaultLargeHeader
 import com.vaultx.app.ui.VaultSwitch
@@ -96,7 +98,7 @@ fun BackupDialog(
     lastLocalBackupName: String? = null,
     onLocalBackupSaved: (String) -> Unit = {},
     encryptRestoredFiles: Boolean = false,
-    flagSecureEnabled: Boolean = false,
+    flagSecureEnabled: Boolean = true,
     canUseBiometric: Boolean = false,
     onRequestBiometricUnlock: (cipher: Cipher, onSuccess: (Cipher?) -> Unit, onError: (String?) -> Unit) -> Unit = { _, _, onErr ->
         onErr("Biometric unlock unavailable — enter your master password.")
@@ -376,14 +378,24 @@ fun BackupDialog(
     val restoreLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
         scope.launch {
+            var readError: String? = null
             val bytes = withContext(Dispatchers.IO) {
                 runCatching {
-                    context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                    context.contentResolver.openInputStream(uri)?.use { stream ->
+                        BoundedStreamReader.readBytesBounded(
+                            stream,
+                            BackupArchiveCodec.MAX_ARCHIVE_BYTES,
+                            "Backup file exceeds maximum supported size (128 MB)."
+                        )
+                    }
+                }.onFailure { err ->
+                    readError = err.message
                 }.getOrNull()
             }
             if (bytes == null || bytes.isEmpty()) {
-                restoreError = "Could not read selected backup file."
-                onShowMessage("Could not read backup file.", true)
+                val msg = readError ?: "Could not read selected backup file."
+                restoreError = msg
+                onShowMessage(msg, true)
             } else {
                 pendingRestoreBytes = bytes
             }
@@ -968,6 +980,7 @@ fun BackupDialog(
             subtitle = "Enter your master password so Wallet Cards, Passwords, 2FA Codes, and Notes are included in your backup or restore.",
             confirmLabel = "Unlock",
             minLen = 1,
+            flagSecureEnabled = flagSecureEnabled,
             onDismiss = { showUnlockVaultDialog = false },
             onSubmit = { pw ->
                 scope.launch {
@@ -995,7 +1008,10 @@ fun BackupDialog(
         AlertDialog(
             onDismissRequest = { showOAuthInfo = false },
             containerColor = colors.surface,
-            title = { Text("Google OAuth Configuration", color = colors.textPrimary) },
+            title = {
+                ProtectDialogWindow(flagSecureEnabled)
+                Text("Google OAuth Configuration", color = colors.textPrimary)
+            },
             text = {
                 val clientLine = if (BuildConfig.DEBUG && BuildConfig.DRIVE_OAUTH_CLIENT_ID.isNotBlank()) {
                     "Android Client (Debug): ${BuildConfig.DRIVE_OAUTH_CLIENT_ID}\n"
@@ -1023,6 +1039,7 @@ fun BackupDialog(
             title = if (uploadCloud) "Encrypt & Upload Full Backup" else "Encrypt Full Local Backup",
             subtitle = "Includes $documentCount doc(s), $liveCards card(s), $liveLogins login(s), $liveTotp 2FA, $liveWifi Wi-Fi, $liveNotes note(s). Use an 8+ char passphrase.",
             confirmLabel = if (uploadCloud) "Encrypt & Upload" else "Choose Save Location",
+            flagSecureEnabled = flagSecureEnabled,
             onDismiss = { showExportDialog = false; pendingCloudUploadPassphrase = false },
             onSubmit = { pass ->
                 showExportDialog = false
@@ -1085,6 +1102,7 @@ fun BackupDialog(
             title = "Restore Encrypted Backup",
             subtitle = "Enter the backup passphrase to verify integrity and inspect all categories before restoring.",
             confirmLabel = "Verify & Restore",
+            flagSecureEnabled = flagSecureEnabled,
             onDismiss = { pendingRestoreBytes = null },
             onSubmit = { pass ->
                 pendingRestoreBytes = null
@@ -1126,7 +1144,10 @@ fun BackupDialog(
         AlertDialog(
             onDismissRequest = { pendingRestoreGateBundle = null },
             containerColor = colors.surface,
-            title = { Text("Unlock Passwords & Cards", color = colors.textPrimary) },
+            title = {
+                ProtectDialogWindow(flagSecureEnabled)
+                Text("Unlock Passwords & Cards", color = colors.textPrimary)
+            },
             text = {
                 Text(
                     "This backup contains:\n" +
@@ -1171,7 +1192,10 @@ fun BackupDialog(
         AlertDialog(
             onDismissRequest = { pendingEmptyVaultConfirmBundle = null },
             containerColor = colors.surface,
-            title = { Text("No Wallet Cards in Archive", color = colors.textPrimary) },
+            title = {
+                ProtectDialogWindow(flagSecureEnabled)
+                Text("No Wallet Cards in Archive", color = colors.textPrimary)
+            },
             text = {
                 Text(
                     "This verified archive contains ${arch.documents} document(s), 0 wallet cards, 0 passwords, and 0 2FA accounts.\n\n" +
@@ -1216,6 +1240,7 @@ private fun PassphraseDialog(
     subtitle: String,
     confirmLabel: String,
     minLen: Int = 8,
+    flagSecureEnabled: Boolean = true,
     onDismiss: () -> Unit,
     onSubmit: (String) -> Unit
 ) {
@@ -1225,7 +1250,10 @@ private fun PassphraseDialog(
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = VXColors.surface,
-        title = { Text(title, color = VXColors.textPrimary) },
+        title = {
+            ProtectDialogWindow(flagSecureEnabled)
+            Text(title, color = VXColors.textPrimary)
+        },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(subtitle, style = MaterialTheme.typography.bodyMedium, color = VXColors.textMuted)

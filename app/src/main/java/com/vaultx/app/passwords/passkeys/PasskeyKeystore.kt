@@ -6,6 +6,8 @@ import androidx.annotation.RequiresApi
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyPermanentlyInvalidatedException
 import android.security.keystore.KeyProperties
+import com.vaultx.app.security.KeySecurityLevel
+import com.vaultx.app.security.KeystoreSecurityInspector
 import java.security.KeyPairGenerator
 import java.security.KeyStore
 import java.security.PrivateKey
@@ -14,7 +16,8 @@ import java.security.interfaces.ECPublicKey
 import java.security.spec.ECGenParameterSpec
 
 /**
- * Hardware-backed Android Keystore manager for device-bound WebAuthn EC P-256 (ES256) passkeys.
+ * Android Keystore manager for device-bound WebAuthn EC P-256 (ES256) passkeys.
+ * Actual protection tier (StrongBox, TEE, or software Keystore) is inspected via [securityLevel].
  *
  * Security invariants:
  * - Private keys are generated inside Android Keystore and are non-exportable.
@@ -58,6 +61,11 @@ object PasskeyKeystore {
             .build()
         kpg.initialize(spec)
         return kpg.generateKeyPair().public as ECPublicKey
+    }
+
+    fun securityLevel(alias: String): KeySecurityLevel {
+        if (!alias.startsWith(ALIAS_PREFIX)) return KeySecurityLevel.UNKNOWN
+        return KeystoreSecurityInspector.inspectPrivateKey(alias)
     }
 
     fun hasKey(alias: String): Boolean {

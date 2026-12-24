@@ -81,7 +81,7 @@ fun SettingsDialog(
     pwUnlocked: Boolean = false,
     pwBiometricEnabled: Boolean = false,
     onTogglePwBiometric: (Boolean) -> Unit = {},
-    flagSecureEnabled: Boolean = false,
+    flagSecureEnabled: Boolean = true,
     onSelectTheme: (ThemeMode) -> Unit,
     onSetGridView: (Boolean) -> Unit,
     onSetOcrEnabled: (Boolean) -> Unit,
@@ -407,7 +407,10 @@ fun SettingsDialog(
         AlertDialog(
             onDismissRequest = { showThemePicker = false },
             containerColor = colors.surface,
-            title = { Text("Appearance", color = colors.textPrimary) },
+            title = {
+                ProtectDialogWindow(flagSecureEnabled)
+                Text("Appearance", color = colors.textPrimary)
+            },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     VaultSegmentedControl(
@@ -425,7 +428,10 @@ fun SettingsDialog(
         AlertDialog(
             onDismissRequest = { showTimeoutPicker = false },
             containerColor = colors.surface,
-            title = { Text("Auto-Lock Timeout", color = colors.textPrimary) },
+            title = {
+                ProtectDialogWindow(flagSecureEnabled)
+                Text("Auto-Lock Timeout", color = colors.textPrimary)
+            },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     SecurityTimeout.OPTIONS.forEach { (secs, label) ->
@@ -453,22 +459,22 @@ fun SettingsDialog(
     }
 
     if (showSetupPin) {
-        SetupPinDialog("Enable App Lock", state.authBusy, { showSetupPin = false }) { pin, onErr ->
+        SetupPinDialog("Enable App Lock", state.authBusy, flagSecureEnabled, { showSetupPin = false }) { pin, onErr ->
             onEnableLockWithPin(pin, { showSetupPin = false }, onErr)
         }
     }
     if (showDisablePin) {
-        VerifyPinDialog("Disable App Lock", "Enter your current PIN.", state.authBusy, { showDisablePin = false }) { pin, onErr ->
+        VerifyPinDialog("Disable App Lock", "Enter your current PIN.", state.authBusy, flagSecureEnabled, { showDisablePin = false }) { pin, onErr ->
             onDisableLockWithPin(pin, { showDisablePin = false }, onErr)
         }
     }
     if (showChangePin) {
-        ChangePinDialog(state.authBusy, { showChangePin = false }) { cur, next, onErr ->
+        ChangePinDialog(state.authBusy, flagSecureEnabled, { showChangePin = false }) { cur, next, onErr ->
             onChangePin(cur, next, { showChangePin = false }, onErr)
         }
     }
     if (showLicences) {
-        LicencesDialog(onDismiss = { showLicences = false })
+        LicencesDialog(flagSecureEnabled = flagSecureEnabled, onDismiss = { showLicences = false })
     }
 }
 
@@ -520,14 +526,17 @@ private fun SettingsToggleInsetRow(
 }
 
 @Composable
-private fun SetupPinDialog(title: String, busy: Boolean, onDismiss: () -> Unit, onSubmit: (String, (String) -> Unit) -> Unit) {
+private fun SetupPinDialog(title: String, busy: Boolean, flagSecureEnabled: Boolean = true, onDismiss: () -> Unit, onSubmit: (String, (String) -> Unit) -> Unit) {
     var pin by remember { mutableStateOf("") }
     var confirm by remember { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = VXColors.surface,
-        title = { Text(title, color = VXColors.textPrimary) },
+        title = {
+            ProtectDialogWindow(flagSecureEnabled)
+            Text(title, color = VXColors.textPrimary)
+        },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 OutlinedTextField(pin, { if (it.length <= 12 && it.all(Char::isDigit)) { pin = it; error = null } }, label = { Text("6–12 digit PIN") }, visualTransformation = PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword), singleLine = true, modifier = Modifier.fillMaxWidth())
@@ -549,13 +558,16 @@ private fun SetupPinDialog(title: String, busy: Boolean, onDismiss: () -> Unit, 
 }
 
 @Composable
-private fun VerifyPinDialog(title: String, subtitle: String, busy: Boolean, onDismiss: () -> Unit, onSubmit: (String, (String) -> Unit) -> Unit) {
+private fun VerifyPinDialog(title: String, subtitle: String, busy: Boolean, flagSecureEnabled: Boolean = true, onDismiss: () -> Unit, onSubmit: (String, (String) -> Unit) -> Unit) {
     var pin by remember { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = VXColors.surface,
-        title = { Text(title, color = VXColors.textPrimary) },
+        title = {
+            ProtectDialogWindow(flagSecureEnabled)
+            Text(title, color = VXColors.textPrimary)
+        },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(subtitle, color = VXColors.textMuted, style = MaterialTheme.typography.bodyMedium)
@@ -573,7 +585,7 @@ private fun VerifyPinDialog(title: String, subtitle: String, busy: Boolean, onDi
 }
 
 @Composable
-private fun ChangePinDialog(busy: Boolean, onDismiss: () -> Unit, onSubmit: (String, String, (String) -> Unit) -> Unit) {
+private fun ChangePinDialog(busy: Boolean, flagSecureEnabled: Boolean = true, onDismiss: () -> Unit, onSubmit: (String, String, (String) -> Unit) -> Unit) {
     var current by remember { mutableStateOf("") }
     var next by remember { mutableStateOf("") }
     var confirm by remember { mutableStateOf("") }
@@ -581,7 +593,10 @@ private fun ChangePinDialog(busy: Boolean, onDismiss: () -> Unit, onSubmit: (Str
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = VXColors.surface,
-        title = { Text("Change PIN", color = VXColors.textPrimary) },
+        title = {
+            ProtectDialogWindow(flagSecureEnabled)
+            Text("Change PIN", color = VXColors.textPrimary)
+        },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 OutlinedTextField(current, { if (it.length <= 12 && it.all(Char::isDigit)) { current = it; error = null } }, label = { Text("Current PIN") }, visualTransformation = PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword), singleLine = true, modifier = Modifier.fillMaxWidth())
@@ -605,11 +620,14 @@ private fun ChangePinDialog(busy: Boolean, onDismiss: () -> Unit, onSubmit: (Str
 }
 
 @Composable
-private fun LicencesDialog(onDismiss: () -> Unit) {
+private fun LicencesDialog(flagSecureEnabled: Boolean = true, onDismiss: () -> Unit) {
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = VXColors.surface,
-        title = { Text("Open-Source Licences", color = VXColors.textPrimary) },
+        title = {
+            ProtectDialogWindow(flagSecureEnabled)
+            Text("Open-Source Licences", color = VXColors.textPrimary)
+        },
         text = {
             Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(

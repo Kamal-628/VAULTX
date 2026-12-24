@@ -208,7 +208,7 @@ class AuditRegressionTests {
                         sortOrder = 0,
                         mime = "application/pdf",
                         storageName = "file_pdf_1.dat",
-                        sha256 = "deadbeef",
+                        sha256 = com.vaultx.app.data.VaultRepository.sha256Hex("%PDF-".toByteArray(Charsets.US_ASCII)),
                         sizeBytes = 5L,
                         isEncrypted = false,
                         originalName = "sample.pdf",

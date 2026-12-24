@@ -96,6 +96,7 @@ data class OrganizerUiState(
     val migrationDone: Int = 0,
     val migrationTotal: Int = 0,
     val hasPin: Boolean = false,
+    val appLockStorageUnavailable: Boolean = false,
     val isLocked: Boolean = false,
     val authBusy: Boolean = false,
     val authError: String? = null,
@@ -115,11 +116,16 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
     private val searchFilterFlow = MutableStateFlow(SearchFilterState())
     private val initialSettings = prefs.settings.value
     private val initialHasPin = pinManager.hasPin()
+    private val initialAppLockBroken = initialSettings.appLockEnabled && !initialHasPin
     private val mutable = MutableStateFlow(
         OrganizerUiState(
             settings = initialSettings,
             hasPin = initialHasPin,
-            isLocked = initialSettings.appLockEnabled && initialHasPin,
+            appLockStorageUnavailable = initialAppLockBroken,
+            isLocked = initialSettings.appLockEnabled,
+            authError = if (initialAppLockBroken) {
+                "App Lock authentication data is missing or unavailable. Verify with fingerprint or check device security."
+            } else null,
             lockoutRemainingMs = pinManager.remainingLockoutMs()
         )
     )
@@ -216,6 +222,10 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
                     mutable.update { it.copy(authBusy = false, lockoutRemainingMs = result.remainingMs) }
                     onError("Locked out. Try again in ${((result.remainingMs + 999L) / 1000L).coerceAtLeast(1L)}s.")
                 }
+                is PinVerifyResult.StorageUnavailable -> {
+                    mutable.update { it.copy(authBusy = false, appLockStorageUnavailable = true) }
+                    onError("PIN storage is unavailable or corrupted. Unlock with fingerprint if enabled.")
+                }
             }
         }
     }
@@ -281,6 +291,7 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
                     it.copy(
                         authBusy = false,
                         hasPin = true,
+                        appLockStorageUnavailable = false,
                         isLocked = false,
                         authError = null,
                         lockoutRemainingMs = 0L,
@@ -325,6 +336,10 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
                     mutable.update { it.copy(authBusy = false, lockoutRemainingMs = result.remainingMs) }
                     onError("Locked out. Try again in ${((result.remainingMs + 999L) / 1000L).coerceAtLeast(1L)}s.")
                 }
+                is PinVerifyResult.StorageUnavailable -> {
+                    mutable.update { it.copy(authBusy = false, appLockStorageUnavailable = true) }
+                    onError("PIN storage is unavailable or corrupted.")
+                }
             }
         }
     }
@@ -353,6 +368,10 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
                     is PinVerifyResult.LockedOut -> {
                         mutable.update { it.copy(authBusy = false, lockoutRemainingMs = result.remainingMs) }
                         onError("Locked out. Try again in ${((result.remainingMs + 999L) / 1000L).coerceAtLeast(1L)}s.")
+                    }
+                    is PinVerifyResult.StorageUnavailable -> {
+                        mutable.update { it.copy(authBusy = false, appLockStorageUnavailable = true) }
+                        onError("PIN storage is unavailable or corrupted.")
                     }
                 }
             } catch (e: Exception) {
@@ -391,6 +410,13 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
                         authError = "Locked out. Try again in ${((result.remainingMs + 999L) / 1000L).coerceAtLeast(1L)}s."
                     )
                 }
+                is PinVerifyResult.StorageUnavailable -> mutable.update {
+                    it.copy(
+                        authBusy = false,
+                        appLockStorageUnavailable = true,
+                        authError = "PIN storage is unavailable or corrupted. Verify with fingerprint if enabled."
+                    )
+                }
             }
         }
     }
@@ -400,7 +426,7 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun lockNow() {
-        if (!state.value.settings.appLockEnabled || !state.value.hasPin) return
+        if (!state.value.settings.appLockEnabled) return
         repository?.evictMemoryCaches()
         mutable.update {
             it.copy(

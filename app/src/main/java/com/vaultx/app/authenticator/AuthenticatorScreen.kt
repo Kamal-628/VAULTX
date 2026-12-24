@@ -62,7 +62,7 @@ import kotlinx.coroutines.delay
 @Composable
 fun AuthenticatorDialog(
     entries: List<VaultEntry>,
-    flagSecureEnabled: Boolean = false,
+    flagSecureEnabled: Boolean = true,
     onAddTotp: (VaultEntry) -> Unit,
     onCopied: (String) -> Unit,
     onDismiss: () -> Unit
@@ -182,6 +182,7 @@ fun AuthenticatorDialog(
 
     if (showAdd) {
         AddTotpDialog(
+            flagSecureEnabled = flagSecureEnabled,
             onDismiss = { showAdd = false },
             onSave = { entry ->
                 onAddTotp(entry)
@@ -223,7 +224,11 @@ fun TotpRingBadge(remaining: Int, progress: Float, urgent: Boolean) {
 }
 
 @Composable
-private fun AddTotpDialog(onDismiss: () -> Unit, onSave: (VaultEntry) -> Unit) {
+private fun AddTotpDialog(
+    flagSecureEnabled: Boolean = true,
+    onDismiss: () -> Unit,
+    onSave: (VaultEntry) -> Unit
+) {
     val colors = VXColors
     var title by remember { mutableStateOf("") }
     var account by remember { mutableStateOf("") }
@@ -233,7 +238,10 @@ private fun AddTotpDialog(onDismiss: () -> Unit, onSave: (VaultEntry) -> Unit) {
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = colors.surface,
-        title = { Text("Add Verification Code", color = colors.textPrimary) },
+        title = {
+            ProtectDialogWindow(flagSecureEnabled)
+            Text("Add Verification Code", color = colors.textPrimary)
+        },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 OutlinedTextField(title, { title = it.take(60); error = null }, label = { Text("Service name") }, singleLine = true, modifier = Modifier.fillMaxWidth())

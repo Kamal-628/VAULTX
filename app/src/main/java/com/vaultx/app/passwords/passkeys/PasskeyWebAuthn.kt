@@ -61,11 +61,12 @@ object PasskeyWebAuthn {
     /**
      * Validates RP ID format and (when provided) checks that the origin belongs to that RP ID.
      * - RP ID must be a valid multi-label domain (not a bare TLD or known public suffix).
-     * - Native Android origins (`android:apk-key-hash:...`) must contain a valid unpadded
-     *   Base64URL-encoded SHA-256 digest (exact 32 decoded bytes); caller-to-record origin
+     * - Native Android origins (`android:apk-key-hash:...`) must contain a canonical unpadded
+     *   Base64URL-encoded SHA-256 digest (exact 43 chars / 32 decoded bytes); caller-to-record origin
      *   binding is enforced separately in [filterUsableForRp] and [isExcluded].
-     * - Web origins must parse cleanly as `https://` URIs with no userinfo, valid DNS host
-     *   labels, and match `rpId` exactly or as a dot-bounded subdomain.
+     * - Web origins must parse cleanly as canonical `https://host[:port]` URIs with no userinfo,
+     *   no path, no query, no fragment, no trailing dot on host, valid ASCII/IDN DNS labels,
+     *   and match `rpId` (normalized to lowercase Punycode) exactly or as a dot-bounded subdomain.
      */
     fun validateRpIdAndOrigin(rpId: String, origin: String?): Boolean {
         val cleanRp = normalizeRpId(rpId)
@@ -74,23 +75,49 @@ object PasskeyWebAuthn {
 
         if (origin.startsWith("android:apk-key-hash:")) {
             val hashPart = origin.removePrefix("android:apk-key-hash:")
-            if (hashPart.length != 43 || hashPart.contains('=')) return false
+            if (hashPart.length != 43 || hashPart.contains('=') || hashPart.any(Char::isWhitespace)) return false
             val decoded = runCatching { b64UrlDecode(hashPart) }.getOrNull() ?: return false
-            return decoded.size == 32
+            if (decoded.size != 32) return false
+            // Reject non-canonical unused trailing bits in the final Base64URL character
+            return b64UrlEncode(decoded) == hashPart
         }
 
         if (!origin.startsWith("https://", ignoreCase = true)) return false
         if (origin.contains('\\') || origin.any(Char::isWhitespace)) return false
-        val uri = runCatching { URI(origin) }.getOrNull() ?: return false
+
+        val afterScheme = origin.substring(8)
+        if (afterScheme.isEmpty() || afterScheme.contains('@')) return false
+        if (afterScheme.contains('/') || afterScheme.contains('?') || afterScheme.contains('#')) return false
+
+        // Split host[:port] cleanly so raw Unicode IDN origins normalize before URI parsing
+        val (rawHost, portPart) = if (afterScheme.contains(':')) {
+            val idx = afterScheme.indexOf(':')
+            val p = afterScheme.substring(idx + 1)
+            if (p.isEmpty() || !p.all(Char::isDigit)) return false
+            val portNum = p.toIntOrNull() ?: return false
+            if (portNum !in 1..65535) return false
+            afterScheme.substring(0, idx) to ":$portNum"
+        } else {
+            afterScheme to ""
+        }
+        if (rawHost.isEmpty() || rawHost.endsWith('.')) return false
+        val asciiHost = PublicSuffixRules.normalizeToAsciiHost(rawHost) ?: return false
+
+        val canonicalOrigin = "https://$asciiHost$portPart"
+        val uri = runCatching { URI(canonicalOrigin) }.getOrNull() ?: return false
         if (!uri.scheme.equals("https", ignoreCase = true)) return false
         if (uri.rawUserInfo != null) return false
-        val host = uri.host?.lowercase(Locale.ROOT)?.trimEnd('.') ?: return false
+        if (!uri.rawPath.isNullOrEmpty() || uri.rawQuery != null || uri.rawFragment != null) return false
+        val host = uri.host?.lowercase(Locale.ROOT) ?: return false
         if (!PublicSuffixRules.isValidDomainHost(host)) return false
         return host == cleanRp || host.endsWith(".$cleanRp")
     }
 
-    fun normalizeRpId(raw: String): String =
-        raw.trim().lowercase(Locale.ROOT).trimEnd('.')
+    fun normalizeRpId(raw: String): String {
+        val trimmed = raw.trim().trimEnd('.')
+        return PublicSuffixRules.normalizeToAsciiHost(trimmed)
+            ?: trimmed.lowercase(Locale.ROOT)
+    }
 
     fun isValidChallenge(challengeB64Url: String): Boolean =
         challengeB64Url.isNotBlank() && runCatching { b64UrlDecode(challengeB64Url).size >= 16 }.getOrDefault(false)

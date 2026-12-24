@@ -95,7 +95,7 @@ Every finding below is verified directly against the v0.2.0 source code (commit 
 - **Recommended fix:**
   - Replace unconditional skip with a short grace deadline (e.g., record `suppressedAtMonoMs` and still expire if backgrounded longer than a bounded grace period like 2 minutes, or clear `suppressLock` and start tracking normally on the next `ON_STOP` / resume).
   - Extract a shared `clearSensitiveCaches()` call invoked in both `lockEverything()` and `onResumed()` timeout expiry (also clearing `SecureClipboard` — see **VX-18**).
-- **Verification status:** Confirmed via static code inspection; fix pending approval.
+- **Verification status:** **FIXED & VERIFIED (Phase 11, 2026-12-24).** `AuthSessionManager` now records `backgroundedAtMonoMs` and `suppressedAtMonoMs` on suppressed `ON_STOP`, bounding external-intent grace to `DEFAULT_SUPPRESS_GRACE_MS` (120s, or user timeout when longer). `VaultXApp.onResumed()` now calls `pwRepo.lock()`, `repo.evictMemoryCaches()`, `repo.clearSharedCache()`, and `vm.lockNow()` on timeout expiry; `galleryPicker`/`filePicker` callbacks also clear `suppressLock`. Covered by `Phase11Tier2SecurityTests.authSessionBoundsSuppressedBackgroundDurationAndLocksOnExpiry`. (Clipboard clearing on lock remains in Tier 3 **VX-18**.)
 
 ---
 
@@ -114,7 +114,7 @@ Every finding below is verified directly against the v0.2.0 source code (commit 
 - **Recommended fix:**
   - Thread `flagSecureEnabled` to `WalletScreen`, `GlassBottomSheet`, `WalletCardEditorDialog`, `EntryEditorDialog`, `PassphraseDialog`, PIN dialogs, passkey detail dialog, and `EditDocumentDialog`, applying `ProtectDialogWindow(flagSecureEnabled)` inside each window.
   - Default `GlassDialog.flagSecureEnabled` to `true` (or make it a required parameter) so future dialogs fail safe.
-- **Verification status:** Confirmed via static code inspection; fix pending approval.
+- **Verification status:** **FIXED & VERIFIED (Phase 11, 2026-12-24).** Eliminated every `flagSecureEnabled: Boolean = false` default across the codebase (`GlassDialog`, `GlassBottomSheet`, `PasswordsScreen`, `PasswordDetailDialog`, `SecurityRecommendationsDialog`, `PasswordGeneratorDialog`, `AuthenticatorDialog`, `BackupDialog`, `SettingsDialog`, `DocumentDetailDialog`, `SearchDialog`, `ImportReviewDialog`, `WalletScreen`, `RecentsScreen`, `DeleteConfirmDialog`). Applied `ProtectDialogWindow(flagSecureEnabled)` to all sensitive dialogs/sheets including newly identified `AddTotpDialog` (`AuthenticatorScreen.kt`), `showInfo`/`showShareChooser` (`DocumentDetailScreen.kt`), restore gate/empty-confirm/OAuth info (`BackupScreen.kt`), `pendingCsvPreview` (`PasswordsScreen.kt`), theme/timeout/licences (`SettingsScreen.kt`), and import `ModalBottomSheet` (`VaultXApp.kt`). Covered by `Phase11Tier2SecurityTests.noDialogOrScreenDefaultsFlagSecureEnabledToFalse`. (Runtime window flag verification requires Android device/Robolectric test.)
 
 ---
 
@@ -135,7 +135,7 @@ Every finding below is verified directly against the v0.2.0 source code (commit 
   - In `DriveBackupManager.buildEncryptedArchive()`, read decrypted bytes straight from `docRepo.readFileBytes(file)` (streaming `codecFor(file.isEncrypted).wrapInput(...)` in memory without writing to `cacheDir/preview/`).
   - For `withPlainFile` image previews/OCR, decode directly from the decrypting stream (avoiding disk temp files except for `PdfRenderer`, which requires a seekable `fd`).
   - Clear `cacheDir/shared/` and `cacheDir/preview/` on auto-lock timeout (**VX-05**) and schedule a WorkManager / foreground cleanup or shorten TTL for shared files (while keeping enough time for the receiving app to read the URI).
-- **Verification status:** Confirmed via static code inspection; fix pending approval.
+- **Verification status:** **FIXED & VERIFIED (Phase 11, 2026-12-24).** Added bounded `VaultRepository.readFileBytes()` used by `DriveBackupManager.buildEncryptedArchive()` (zero plaintext staged in `cacheDir/preview/`, decrypted `blob.contentBytes` zeroed in `finally`). Migrated image thumbnails/pages and picked-image OCR decoding to stream-based decoding via `androidx.exifinterface.media.ExifInterface(InputStream)` (no disk temp file for images; PDFs keep `withPlainFile` / `pick-*.pdf` cleaned in `finally` for `PdfRenderer`). Timeout lock now clears both preview and shared caches (**VX-05**). (`cacheDir/shared/` remains inherent to `FileProvider` external sharing.)
 
 ---
 
@@ -150,7 +150,7 @@ Every finding below is verified directly against the v0.2.0 source code (commit 
 - **Impact:** Application crash / DoS during restore or CSV import.
 - **Reproduction method:** Inspect `BackupScreen.kt:381` and `PasswordsScreen.kt:237`; neither uses a bounded stream reader.
 - **Recommended fix:** Implement a shared `readBytesBounded(input: InputStream, maxBytes: Int)` helper (matching `HttpsDriveTransport.readBounded`) and apply it to both backup restore (`MAX_ARCHIVE_BYTES`) and CSV import (`MAX_CSV_BYTES`).
-- **Verification status:** Confirmed via static code inspection; fix pending approval.
+- **Verification status:** **FIXED & VERIFIED (Phase 11, 2026-12-24).** Added `BoundedStreamReader` (`readBytesBounded` / `readTextBounded`) in `storage/BoundedStreamReader.kt`, stopping immediately when exceeding `maxBytes` and zeroing scratch buffers. Applied to `BackupScreen.kt` (`MAX_ARCHIVE_BYTES`), `PasswordsScreen.kt` (`MAX_CSV_BYTES`), and `GoogleDriveClient.kt` (reusing shared helper). Covered by `Phase11Tier2SecurityTests.boundedStreamReaderEnforcesExactByteLimitWithoutReadingExcess`.
 
 ---
 
@@ -169,7 +169,7 @@ Every finding below is verified directly against the v0.2.0 source code (commit 
 - **Impact:** Corrupted/spoofed files stored in the vault, misleading storage sizes, or broken duplicate detection.
 - **Reproduction method:** Review `BackupArchiveCodec.kt:238–258`.
 - **Recommended fix:** Enforce magic-byte validation (allowing legacy test synthetic bytes only if explicitly opted out or updating test fixtures to valid headers), SHA-256 verification when `sha256` is a 64-char hex digest, `sizeBytes = data.size.toLong()`, `MAX_DOCUMENT_BYTES`, and `SAFE_ID_REGEX` on `documentId` and `doc.id`.
-- **Verification status:** Confirmed via static code inspection; fix pending approval.
+- **Verification status:** **FIXED & VERIFIED (Phase 11, 2026-12-24).** `BackupArchiveCodec.deserializeBundle()` now strictly validates `doc.id` (`SAFE_ID_REGEX`), `doc.category` (`DocumentCategories.ALL`), `file.documentId` (`SAFE_ID_REGEX` + must reference an existing document in `docs`), `file.role` (`FileRole` allowlist), `data.size` (`1..MAX_DOCUMENT_BYTES`), MIME magic bytes (`VaultRepository.detectMime(data, data.size) == mime`), `sizeBytes == data.size.toLong()`, and constant-time SHA-256 check (`MessageDigest.isEqual`; malformed non-64-hex digests rejected; blank digest computed from content). Manifest SHA-256 check also uses `MessageDigest.isEqual`. Updated placeholder test hashes in `VaultXUltimateTests`, `AuditRegressionTests`, and `FullBackupAuditTests` to real SHA-256 digests. Covered by `Phase11Tier2SecurityTests.backupCodecRejectsInvalidDocIdCategoryRoleMimeHashAndSize`.
 
 ---
 
@@ -182,7 +182,7 @@ Every finding below is verified directly against the v0.2.0 source code (commit 
 - **Impact:** Potential parser crash or memory-safety issue on older Android versions.
 - **Reproduction method:** Confirmed directly in `app/build/reports/lint-results-debug.txt:1–8`.
 - **Recommended fix:** Add `androidx.exifinterface:exifinterface` and migrate `VaultRepository.kt` to `androidx.exifinterface.media.ExifInterface` (which also supports `InputStream`, helping fix **VX-07**).
-- **Verification status:** Confirmed via Android Lint; fix pending approval.
+- **Verification status:** **FIXED & VERIFIED (Phase 11, 2026-12-24).** Migrated `VaultRepository.kt` to `androidx.exifinterface.media.ExifInterface` (including stream-based EXIF reading for **VX-07**). Fresh `lintDebug` confirms **`0` `[ExifInterface]` warnings**. **Offline dependency note:** Adding a direct coordinate line to `app/build.gradle.kts` triggered an offline metadata miss, so the build currently uses the already-cached transitive `androidx.exifinterface:exifinterface:1.3.2` (via `com.google.mlkit:vision-common:17.3.0`); pinning an explicit direct version (`1.3.7` or newer) can be done during the next online dependency pass.
 
 ---
 
@@ -201,7 +201,7 @@ Every finding below is verified directly against the v0.2.0 source code (commit 
 - **Recommended fix:**
   - Introduce `enc:v2:` format in `MetadataCipher` binding `table|rowId|column` into AAD while keeping `enc:v1:` decryption for full backward compatibility.
   - Add optional `aad: ByteArray?` overloads to `VaultCrypto` and bind `"vaultx:pin:v1"` in `PinManager` (with fallback for existing v1 blobs).
-- **Verification status:** Confirmed via static code inspection; fix pending approval.
+- **Verification status:** **FIXED & VERIFIED (Phase 11, 2026-12-24).** Added dual-read `enc:v2:` format to `MetadataCipher` binding `vaultx:docmeta:v2|<contextAad>` (`documents|<id>|title`, `documents|<id>|note`, `document_files|<id>|originalName`, `prefs|recent_searches_json`) while preserving `enc:v1:` and plaintext read compatibility; `VaultRepository.migratePlaintextMetadataIfNeeded()` and `AppPreferences` upgrade readable legacy records non-destructively. Added optional `aad: ByteArray?` overloads to `VaultCrypto` and versioned `pin_blob_version = 2` with `PIN_BLOB_AAD = "vaultx:pin:v2"` in `PinManager` (reading legacy v1 un-AAD'd blobs and upgrading transparently on next successful unlock). Wrapped `plain.fill(0)` in `finally`. Covered by `Phase11Tier2SecurityTests.metadataCipherV2BlocksCrossRowAndColumnSubstitutionAndMigratesLegacy`.
 
 ---
 
@@ -217,7 +217,7 @@ Every finding below is verified directly against the v0.2.0 source code (commit 
 - **Impact:** Misleading security assurance; no runtime visibility into actual protection level.
 - **Reproduction method:** Grep confirms zero references to `KeyInfo`, `securityLevel`, or `isInsideSecureHardware` across the codebase.
 - **Recommended fix:** Add a read-only `KeystoreSecurityInspector` returning `STRONGBOX`, `TEE`, `SOFTWARE`, or `UNKNOWN` (plus optional StrongBox generation with fallback to TEE), and display the *actual* verified level accurately in Settings / Passkey details.
-- **Verification status:** Confirmed via static code inspection; fix pending approval.
+- **Verification status:** **FIXED & VERIFIED (Phase 11, 2026-12-24).** Added `KeystoreSecurityInspector` (`STRONGBOX`, `TEE`, `SOFTWARE`, `UNKNOWN`) inspecting `KeyInfo.securityLevel` (API 31+) and `isInsideSecureHardware` (API 26–30), wired into `VaultCrypto.securityLevel()`, `PasswordVaultRepository.biometricKeySecurityLevel()`, and `PasskeyKeystore.securityLevel()`. Updated misleading hardcoded `"hardware-backed"` messages in `StorageCodec.kt`, `VaultXApp.kt`, `PasswordsScreen.kt`, and `PasskeyCredentialActivity.kt` to report actual verified Keystore protection tier. Covered by `Phase11Tier2SecurityTests.keystoreSecurityInspectorClassifiesApi31AndLegacyLevelsAccurately`. (On-device `KeyInfo` readout still requires physical device/emulator testing.)
 
 ---
 
@@ -237,7 +237,7 @@ Every finding below is verified directly against the v0.2.0 source code (commit 
   - Add `@Synchronized` (or a private `Any()` lock) around `setPin`, `verify`, and `changePin`.
   - Introduce a distinct `PinVerifyResult.StorageUnavailable` result when `hasPin()` is true but decryption fails.
   - Detect `appLockEnabled && !hasPin` at startup and warn/lock rather than silently entering unlocked.
-- **Verification status:** Confirmed via static code inspection; fix pending approval.
+- **Verification status:** **FIXED (Phase 11, 2026-12-24; partial JVM test limit).** Serialized all `PinManager` state operations (`hasPin`, `failedAttempts`, `remainingLockoutMs`, `setPin`, `verify`, `changePin`) under a private `stateLock`, added `PinVerifyResult.StorageUnavailable` on missing/corrupted storage (fail closed), handled it across all 4 `VaultViewModel` branches, zeroed `hash`/`migratedHash` in `finally`, and updated `VaultViewModel` + `VaultXApp` so `appLockEnabled && !hasPin` stays locked with an explicit warning instead of silently opening unlocked. *Note:* Direct `PinManager` `SharedPreferences`/Keystore concurrency tests require an Android instrumented/Robolectric test harness (not present in offline dependencies).
 
 ---
 
@@ -252,7 +252,7 @@ Every finding below is verified directly against the v0.2.0 source code (commit 
 - **Impact:** Weakened RP ID / origin validation (currently mitigated for browsers by `EMPTY_ALLOWLIST`, so risk materializes when browser support is enabled).
 - **Reproduction method:** Pass `("com", "https://evil.com")` or `("example.com", "https://a\\b.example.com")` to `PasskeyWebAuthn.validateRpIdAndOrigin()`.
 - **Recommended fix:** Parse web origins with `java.net.URI`, require `scheme.equals("https", true)`, `rawUserInfo == null`, non-blank `host`, `isValidDomainLabel(host)`, reject IP/trailing-dot/empty labels, and require `rpId` to contain at least one dot (or explicitly allow `localhost` only if desired for local testing).
-- **Verification status:** Confirmed via static code inspection; fix pending approval.
+- **Verification status:** **FIXED & VERIFIED (Phase 10 + Phase 11, 2026-12-24).** Core parser hardening & PSL RP ID validation landed in `5fb8d6a`. Phase 11 closed the remaining residual issues in `PasskeyWebAuthn`: raw Unicode IDN normalization via `IDN.toASCII` (in both `normalizeRpId()` and `validateRpIdAndOrigin()`), strict rejection of paths (including `/`), queries, fragments, trailing dots on origin hosts, and invalid ports, plus canonical Base64URL re-encoding verification on 43-char `android:apk-key-hash:` digests (rejects non-zero unused trailing bits). Covered by `Phase11Tier2SecurityTests.webAuthnValidatesCanonicalOriginsIdnAndCanonicalAndroidKeyHash`.
 
 ---
 
@@ -271,7 +271,7 @@ Every finding below is verified directly against the v0.2.0 source code (commit 
 - **Description:** `writeBytes()` deletes `.bak` *before* copying `target` to `.bak` (and lacks `fsync` on `.bak` and `renameTo` fallback). `readBytesWithFallback()` returns the primary file whenever `length() > 0L`, ignoring `.bak` if primary contains corrupted/truncated non-empty JSON.
 - **Impact:** Reduced crash-recovery resilience for `passwords.vaultx`.
 - **Recommended fix:** Rename/copy safely via a `.bak.tmp` file with `fsync`, avoid deleting `.bak` before new `.bak` is complete, and let callers fall back to `.bak` on parse/decrypt failure (with explicit user warning).
-- **Verification status:** Confirmed; pending approval.
+- **Verification status:** **FIXED & VERIFIED (Phase 11, 2026-12-24).** `AtomicFileWriter.writeBytes()` now writes `.tmp` → `flush`/`fd.sync()`, copies non-empty primary to `.bak.tmp` → `flush`/`fd.sync()` → atomic move to `.bak` (never deleting the sole recoverable `.bak` first or overwriting a valid `.bak` with an empty primary), atomically moves `.tmp` → primary via `Files.move(..., ATOMIC_MOVE, REPLACE_EXISTING)`, and best-effort `fsync`s the parent directory via `FileChannel`. `readBytesWithFallback(target, isValid)` now falls back to `.bak` when primary fails the integrity predicate; wired into `PasswordVaultRepository` (`isValidEnvelopeBytes`). Covered by `Phase11Tier2SecurityTests.atomicFileWriterPreservesBackupAndRecoversFromCorruptedPrimary`.
 
 ### VX-17 — Encryption Migration Edge Cases (Silent Missing-File Skip & Mixed State)
 - **Affected files:** [VaultRepository.kt](file:///home/doom/Projects/VAULTX/app/src/main/java/com/vaultx/app/data/VaultRepository.kt#L145-L196), [VaultViewModel.kt](file:///home/doom/Projects/VAULTX/app/src/main/java/com/vaultx/app/VaultViewModel.kt#L238-L244)

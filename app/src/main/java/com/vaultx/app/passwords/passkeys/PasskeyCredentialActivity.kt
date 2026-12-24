@@ -807,7 +807,7 @@ class PasskeyCredentialActivity : FragmentActivity() {
                 override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
                     val authed = result.cryptoObject?.signature
                     if (authed != null) onSuccess(authed)
-                    else onError("Hardware signature verification failed.")
+                    else onError("Keystore signature verification failed.")
                 }
 
                 override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {

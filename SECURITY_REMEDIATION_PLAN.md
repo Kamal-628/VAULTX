@@ -1,6 +1,6 @@
 # VAULTX — Security Remediation Plan
 
-**Status:** Proposed — **Awaiting User Approval** before modifying any source files.  
+**Status:** Phase 10 (Tier 1 HIGH `VX-01`–`VX-04`) committed in `5fb8d6a`; Phase 11 (Tier 2 `VX-05`–`VX-14` + `VX-16`) implemented and verified (2026-12-24). Remaining Tier 3 items (`VX-15`, `VX-17`–`VX-27`) await separate approval.  
 **Guiding constraints:** Preserve existing database compatibility, `.vaultx` backup compatibility, release signing keys, and all user-facing functionality; apply the smallest safe fix for each verified issue.
 
 ---
@@ -16,27 +16,27 @@
 
 ---
 
-## Priority Tier 2 — Core Hardening (MEDIUM Severity)
+## Priority Tier 2 — Core Hardening (MEDIUM Severity) — **COMPLETED (Phase 11, 2026-12-24)**
 
-| Order | Finding | Proposed Minimal Safe Fix | Risk / Compatibility Impact |
+| Order | Finding | Proposed Minimal Safe Fix | Status |
 |---:|---|---|---|
-| 5 | **VX-06** (Missing `FLAG_SECURE` on dialogs/sheets) | Thread `flagSecureEnabled` into `WalletScreen`, `WalletCardEditorDialog`, `GlassBottomSheet`, `EntryEditorDialog`, `PassphraseDialog`, PIN dialogs, passkey detail dialog, and `EditDocumentDialog`; invoke `ProtectDialogWindow(flagSecureEnabled)`. Default `GlassDialog.flagSecureEnabled` to `true`. | Zero breaking change. |
-| 6 | **VX-05** (`suppressLock` bypass + cache clear) | Bound `suppressLock` with a monotonic grace window (e.g., 120s) so abandoning an external intent still locks on return; invoke `repo.evictMemoryCaches()` and `repo.clearSharedCache()` (plus `SecureClipboard.clearNowIfOurs`) on timeout lock in `onResumed`. | Zero breaking change. |
-| 7 | **VX-07** (Plaintext cache staging during backup/preview) | Stream decrypted document bytes in memory inside `DriveBackupManager.buildEncryptedArchive()` instead of writing to `cacheDir/preview/`; decode encrypted images from streams where possible. | Slight RAM spike on huge single files (already bounded by 100 MB cap). |
-| 8 | **VX-08** (Unbounded restore/CSV reads) | Add shared `readBytesBounded(input, maxBytes)` helper and use in `BackupScreen.kt` (`MAX_ARCHIVE_BYTES`) and `PasswordsScreen.kt` (`MAX_CSV_BYTES`). | Zero breaking change. |
-| 9 | **VX-09** (Backup restore blob validation) | Verify `detectMime`, `sha256` (when 64-char hex), `sizeBytes`, `MAX_DOCUMENT_BYTES`, and `SAFE_ID_REGEX` on `doc.id` & `documentId` in `BackupArchiveCodec.deserializeBundle()`. | Verify compatibility with existing synthetic tests/backups first. |
-| 10 | **VX-10** (Deprecated `ExifInterface`) | Add `androidx.exifinterface:exifinterface` and replace `android.media.ExifInterface` import in `VaultRepository.kt`. | Requires dependency cached/available offline or network approval. |
-| 11 | **VX-11** (Static AAD in `MetadataCipher` & `PinManager`) | Add backward-compatible `enc:v2:` format binding `table|rowId|column` AAD in `MetadataCipher` (still reading `enc:v1:` and plaintext); add optional AAD overload in `VaultCrypto` for `PinManager`. | Zero breaking change; dual-read compatible. |
-| 12 | **VX-12** (`KeyInfo` hardware-backing inspection) | Add `KeystoreSecurityInspector` reading `KeyInfo.securityLevel` / `isInsideSecureHardware` and update UI copy to report actual level accurately (`StrongBox`, `TEE`, `Software`, or `Unknown`). | Zero breaking change. |
-| 13 | **VX-13** (`PinManager` race & pref loss) | Synchronize `PinManager` methods; add `PinVerifyResult.StorageUnavailable`; treat `appLockEnabled && !hasPin` as locked/error state instead of silently opening unlocked. | Zero breaking change. |
-| 14 | **VX-14** (WebAuthn web-origin parser) | Parse web origins using `java.net.URI`, enforce `https`, `rawUserInfo == null`, `isValidDomainLabel(host)`, and multi-label `rpId`. | Zero breaking change (browsers currently blocked by `EMPTY_ALLOWLIST`). |
+| 5 | **VX-06** (Missing `FLAG_SECURE` on dialogs/sheets) | Thread `flagSecureEnabled` into all dialogs/sheets (incl. `AddTotpDialog`); default `true`. | **DONE** |
+| 6 | **VX-05** (`suppressLock` bypass + cache clear) | Bound `suppressLock` with 120s monotonic grace window; evict memory + shared caches on timeout lock. | **DONE** |
+| 7 | **VX-07** (Plaintext cache staging during backup/preview) | In-memory bounded `readFileBytes()` in backup (zeroed in `finally`); stream decoding for images. | **DONE** |
+| 8 | **VX-08** (Unbounded restore/CSV reads) | Shared `BoundedStreamReader` (`MAX_ARCHIVE_BYTES`, `MAX_CSV_BYTES`, Drive responses). | **DONE** |
+| 9 | **VX-09** (Backup restore blob validation) | Strict `doc.id`, `category`, `documentId`, `role`, `detectMime`, `sha256`, `sizeBytes`, `MAX_DOCUMENT_BYTES`. | **DONE** |
+| 10 | **VX-10** (Deprecated `ExifInterface`) | Migrate to `androidx.exifinterface.media.ExifInterface` (`0` Lint warnings; transitive `1.3.2` offline). | **DONE** (pin `1.3.7` online later) |
+| 11 | **VX-11** (Static AAD in `MetadataCipher` & `PinManager`) | Dual-read `enc:v2:` contextual AAD in `MetadataCipher`; optional AAD in `VaultCrypto` + v2 `PinManager` blob. | **DONE** |
+| 12 | **VX-12** (`KeyInfo` hardware-backing inspection) | `KeystoreSecurityInspector` + accurate UI labels (no unverified hardware-backing claims). | **DONE** |
+| 13 | **VX-13** (`PinManager` race & pref loss) | Private `stateLock`, `StorageUnavailable`, fail-closed `appLockEnabled && !hasPin`. | **DONE** |
+| 14 | **VX-14** (WebAuthn web-origin parser) | Unicode IDN normalization, strict path/query/fragment/port/trailing-dot & canonical Base64URL hash checks. | **DONE** |
 
 ---
 
 ## Priority Tier 3 — Defense-in-Depth & Hygiene (LOW / INFO)
 
 - **VX-15:** Validate `header.version` in `PortableCrypto.unwrapKey()`; evaluate Argon2id + header-authenticated AAD for a future **v2 envelope format** (preserving v1 decryption).
-- **VX-16:** Harden `AtomicFileWriter` (write `.bak.tmp` + `fsync` + atomic swap; optional corrupt-primary fallback to `.bak`).
+- **VX-16:** **DONE (Phase 11, 2026-12-24)** — Hardened `AtomicFileWriter` (`.bak.tmp` + `fsync` + atomic move + dir `fsync` + validated corrupt-primary fallback in `PasswordVaultRepository`).
 - **VX-17:** Surface missing/delete-failed counts in `VaultRepository.migrateEncryption()`.
 - **VX-18:** Add `SecureClipboard.clearNowIfOurs()` and call on lock/timeout.
 - **VX-19:** Add `res/xml/network_security_config.xml` (`cleartextTrafficPermitted="false"`, system trust anchors only).

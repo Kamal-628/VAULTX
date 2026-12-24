@@ -1,5 +1,7 @@
 package com.vaultx.app.backup
 
+import com.vaultx.app.data.DocumentCategories
+import com.vaultx.app.data.FileRole
 import com.vaultx.app.data.VaultDocument
 import com.vaultx.app.data.VaultDocumentFile
 import com.vaultx.app.data.VaultRepository
@@ -9,6 +11,8 @@ import com.vaultx.app.passwords.VaultEntryType
 import com.vaultx.app.security.PortableCrypto
 import org.json.JSONArray
 import org.json.JSONObject
+import java.security.MessageDigest
+import java.util.Locale
 
 data class BackupDocumentFileBlob(
     val meta: VaultDocumentFile,
@@ -82,7 +86,9 @@ object BackupArchiveCodec {
     val KEY_AAD = "vaultx:backup:key:v1".toByteArray(Charsets.UTF_8)
     val DATA_AAD = "vaultx:backup:data:v1".toByteArray(Charsets.UTF_8)
     private val ALLOWED_MIMES = setOf("application/pdf", "image/jpeg", "image/png", "image/webp")
+    private val ALLOWED_ROLES = setOf(FileRole.SINGLE, FileRole.FRONT, FileRole.BACK, FileRole.PAGE)
     private val SAFE_ID_REGEX = Regex("^[A-Za-z0-9][A-Za-z0-9._-]{0,119}$")
+    private val SHA256_HEX_REGEX = Regex("^[0-9a-fA-F]{64}$")
 
     fun encryptBackup(
         bundle: BackupBundle,
@@ -130,14 +136,22 @@ object BackupArchiveCodec {
             val manifestBytes = PortableCrypto.decryptPayload(envelope, archiveKey, DATA_AAD)
             val manifestObj = JSONObject(String(manifestBytes, Charsets.UTF_8))
             manifestBytes.fill(0)
-            val expectedSha = manifestObj.getString("sha256")
+            val expectedSha = manifestObj.getString("sha256").lowercase(Locale.ROOT)
             val payloadBytes = PortableCrypto.b64Decode(manifestObj.getString("payloadB64"))
-            val actualSha = VaultRepository.sha256Hex(payloadBytes)
-            check(expectedSha.equals(actualSha, ignoreCase = true)) {
+            val actualSha = VaultRepository.sha256Hex(payloadBytes).lowercase(Locale.ROOT)
+            check(
+                MessageDigest.isEqual(
+                    expectedSha.toByteArray(Charsets.US_ASCII),
+                    actualSha.toByteArray(Charsets.US_ASCII)
+                )
+            ) {
                 "Backup integrity check failed — archive may be corrupted."
             }
-            val bundle = deserializeBundle(String(payloadBytes, Charsets.UTF_8))
-            payloadBytes.fill(0)
+            val bundle = try {
+                deserializeBundle(String(payloadBytes, Charsets.UTF_8))
+            } finally {
+                payloadBytes.fill(0)
+            }
             bundle
         } finally {
             archiveKey.fill(0)
@@ -207,11 +221,19 @@ object BackupArchiveCodec {
         val docs = buildList {
             for (i in 0 until docsArr.length()) {
                 val d = docsArr.getJSONObject(i)
+                val docId = d.getString("id")
+                require(SAFE_ID_REGEX.matches(docId) && !docId.contains("..")) {
+                    "Invalid document identifier in backup archive."
+                }
+                val category = d.getString("category")
+                require(category in DocumentCategories.ALL) {
+                    "Unsupported document category in backup archive."
+                }
                 add(
                     VaultDocument(
-                        id = d.getString("id"),
+                        id = docId,
                         title = d.getString("title"),
-                        category = d.getString("category"),
+                        category = category,
                         suggestedCategory = if (d.isNull("suggestedCategory")) null else d.optString("suggestedCategory"),
                         ocrStatus = d.optString("ocrStatus", "NONE"),
                         isFavorite = d.optBoolean("isFavorite", false),
@@ -223,29 +245,70 @@ object BackupArchiveCodec {
                 )
             }
         }
+        val validDocIds = docs.mapTo(mutableSetOf()) { it.id }
 
         val filesArr = obj.optJSONArray("documentFiles") ?: JSONArray()
         val files = buildList {
             for (i in 0 until filesArr.length()) {
                 val f = filesArr.getJSONObject(i)
-                val data = PortableCrypto.b64Decode(f.getString("dataB64"))
                 val rawId = f.getString("id")
                 require(SAFE_ID_REGEX.matches(rawId) && !rawId.contains("..")) {
                     "Invalid file identifier in backup archive."
                 }
+                val docId = f.getString("documentId")
+                require(SAFE_ID_REGEX.matches(docId) && !docId.contains("..")) {
+                    "Invalid document reference in backup archive."
+                }
+                require(docId in validDocIds) {
+                    "Backup archive file references a missing document."
+                }
+                val role = f.getString("role")
+                require(role in ALLOWED_ROLES) {
+                    "Unsupported file role in backup archive."
+                }
                 val mime = f.getString("mime")
                 require(mime in ALLOWED_MIMES) { "Unsupported MIME type in backup archive." }
+                val data = PortableCrypto.b64Decode(f.getString("dataB64"))
+                require(data.isNotEmpty() && data.size.toLong() <= VaultRepository.MAX_DOCUMENT_BYTES) {
+                    "Backup document file exceeds maximum allowed size or is empty."
+                }
+                val detectedMime = VaultRepository.detectMime(data, data.size)
+                require(detectedMime == mime) {
+                    "Backup file content does not match declared MIME type."
+                }
+                val declaredSize = if (f.has("sizeBytes") && !f.isNull("sizeBytes")) f.getLong("sizeBytes") else data.size.toLong()
+                require(declaredSize == data.size.toLong()) {
+                    "Backup file size metadata does not match content length."
+                }
+                val actualSha = VaultRepository.sha256Hex(data).lowercase(Locale.ROOT)
+                val declaredSha = f.optString("sha256", "").trim()
+                val verifiedSha = if (declaredSha.isEmpty()) {
+                    actualSha
+                } else {
+                    require(SHA256_HEX_REGEX.matches(declaredSha)) {
+                        "Malformed file SHA-256 digest in backup archive."
+                    }
+                    check(
+                        MessageDigest.isEqual(
+                            declaredSha.lowercase(Locale.ROOT).toByteArray(Charsets.US_ASCII),
+                            actualSha.toByteArray(Charsets.US_ASCII)
+                        )
+                    ) {
+                        "Backup file SHA-256 digest does not match content."
+                    }
+                    actualSha
+                }
                 add(
                     BackupDocumentFileBlob(
                         meta = VaultDocumentFile(
                             id = rawId,
-                            documentId = f.getString("documentId"),
-                            role = f.getString("role"),
+                            documentId = docId,
+                            role = role,
                             sortOrder = f.optInt("sortOrder", 0),
                             mime = mime,
                             storageName = "$rawId.dat",
-                            sha256 = f.getString("sha256"),
-                            sizeBytes = f.optLong("sizeBytes", data.size.toLong()),
+                            sha256 = verifiedSha,
+                            sizeBytes = data.size.toLong(),
                             isEncrypted = false,
                             originalName = f.optString("originalName"),
                             addedAt = f.optLong("addedAt")

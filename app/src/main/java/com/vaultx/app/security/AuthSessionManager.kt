@@ -15,7 +15,8 @@ data class AuthSessionState(
     val isAuthenticated: Boolean = false,
     val method: AuthMethod = AuthMethod.NONE,
     val authenticatedAtMonoMs: Long = 0L,
-    val backgroundedAtMonoMs: Long = 0L
+    val backgroundedAtMonoMs: Long = 0L,
+    val suppressedAtMonoMs: Long = 0L
 )
 
 /**
@@ -48,42 +49,73 @@ class AuthSessionManager(
         )
     }
 
-    /** Records when the app entered the background using monotonic uptime. */
-    fun onAppBackgrounded() {
+    /**
+     * Records when the app entered the background using monotonic uptime.
+     * When [suppressed] is true (e.g., launching a file picker, share sheet, or biometric prompt),
+     * background time is STILL recorded so abandoning the external activity cannot bypass locking
+     * beyond the bounded [DEFAULT_SUPPRESS_GRACE_MS] grace window.
+     */
+    fun onAppBackgrounded(suppressed: Boolean = false) {
         val current = _state.value
         if (!current.isAuthenticated) return
-        _state.value = current.copy(backgroundedAtMonoMs = monoClockMs())
+        val now = monoClockMs()
+        _state.value = current.copy(
+            backgroundedAtMonoMs = now,
+            suppressedAtMonoMs = if (suppressed) now else 0L
+        )
     }
 
     /**
-     * Checks monotonic background duration against [timeoutSeconds].
-     * Returns `true` if the session was expired & invalidated (caller should lock UI & vaults).
+     * Checks monotonic background duration against [timeoutSeconds] (or bounded grace window when
+     * backgrounding was initiated by an in-app external intent/prompt).
+     * Returns `true` if the session was expired & invalidated (caller should lock UI, vaults & caches).
      */
-    fun onAppResumed(timeoutSeconds: Int): Boolean {
+    fun onAppResumed(
+        timeoutSeconds: Int,
+        suppressGraceMs: Long = DEFAULT_SUPPRESS_GRACE_MS
+    ): Boolean {
         val current = _state.value
         if (!current.isAuthenticated) return true
         val leftAt = current.backgroundedAtMonoMs
         if (leftAt <= 0L) return false
 
-        val expired = isExpired(
-            nowMonoMs = monoClockMs(),
-            backgroundedAtMonoMs = leftAt,
-            timeoutSeconds = timeoutSeconds
-        )
+        val now = monoClockMs()
+        val expired = if (current.suppressedAtMonoMs > 0L) {
+            isSuppressedExpired(
+                nowMonoMs = now,
+                backgroundedAtMonoMs = leftAt,
+                timeoutSeconds = timeoutSeconds,
+                suppressGraceMs = suppressGraceMs
+            )
+        } else {
+            isExpired(
+                nowMonoMs = now,
+                backgroundedAtMonoMs = leftAt,
+                timeoutSeconds = timeoutSeconds
+            )
+        }
         if (expired) {
             invalidate()
             return true
         }
-        _state.value = current.copy(backgroundedAtMonoMs = 0L)
+        _state.value = current.copy(backgroundedAtMonoMs = 0L, suppressedAtMonoMs = 0L)
         return false
     }
 
-    fun isSessionValid(timeoutSeconds: Int): Boolean {
+    fun isSessionValid(
+        timeoutSeconds: Int,
+        suppressGraceMs: Long = DEFAULT_SUPPRESS_GRACE_MS
+    ): Boolean {
         val current = _state.value
         if (!current.isAuthenticated) return false
         val leftAt = current.backgroundedAtMonoMs
         if (leftAt <= 0L) return true
-        return !isExpired(monoClockMs(), leftAt, timeoutSeconds)
+        val now = monoClockMs()
+        return if (current.suppressedAtMonoMs > 0L) {
+            !isSuppressedExpired(now, leftAt, timeoutSeconds, suppressGraceMs)
+        } else {
+            !isExpired(now, leftAt, timeoutSeconds)
+        }
     }
 
     /** Immediately clears the authenticated session (Lock Now, security reset, key invalidation). */
@@ -92,6 +124,8 @@ class AuthSessionManager(
     }
 
     companion object {
+        const val DEFAULT_SUPPRESS_GRACE_MS = 120_000L // 2-minute cap for external pickers / shares / prompts
+
         fun isExpired(
             nowMonoMs: Long,
             backgroundedAtMonoMs: Long,
@@ -101,6 +135,18 @@ class AuthSessionManager(
             if (backgroundedAtMonoMs <= 0L) return true
             val elapsedMs = (nowMonoMs - backgroundedAtMonoMs).coerceAtLeast(0L)
             return elapsedMs >= timeoutSeconds * 1000L
+        }
+
+        fun isSuppressedExpired(
+            nowMonoMs: Long,
+            backgroundedAtMonoMs: Long,
+            timeoutSeconds: Int,
+            suppressGraceMs: Long = DEFAULT_SUPPRESS_GRACE_MS
+        ): Boolean {
+            if (backgroundedAtMonoMs <= 0L) return true
+            val elapsedMs = (nowMonoMs - backgroundedAtMonoMs).coerceAtLeast(0L)
+            val allowedMs = maxOf(timeoutSeconds.coerceAtLeast(0) * 1000L, suppressGraceMs.coerceAtLeast(0L))
+            return elapsedMs >= allowedMs
         }
     }
 }

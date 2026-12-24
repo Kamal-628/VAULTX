@@ -68,7 +68,7 @@ fun SearchDialog(
     recentSearches: List<String>,
     isGrid: Boolean,
     repository: VaultRepository,
-    flagSecureEnabled: Boolean = false,
+    flagSecureEnabled: Boolean = true,
     onQueryChange: (String) -> Unit,
     onCategorySelect: (String?) -> Unit,
     onDateFilterSelect: (DateFilter) -> Unit,

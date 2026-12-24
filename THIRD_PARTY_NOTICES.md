@@ -47,7 +47,7 @@ SOFTWARE.
 
 The following libraries are distributed under the **Apache License 2.0** (https://www.apache.org/licenses/LICENSE-2.0):
 
-- **AndroidX libraries** (`activity-compose`, `compose-bom` / `ui` / `ui-tooling-preview` / `foundation` / `material3` / `material-icons-extended`, `lifecycle-runtime-ktx`, `lifecycle-runtime-compose`, `lifecycle-viewmodel-compose`, `room-runtime`, `room-ktx`, `room-compiler`, `biometric`, `credentials`) — Copyright © The Android Open Source Project
+- **AndroidX libraries** (`activity-compose`, `compose-bom` / `ui` / `ui-tooling-preview` / `foundation` / `material3` / `material-icons-extended`, `lifecycle-runtime-ktx`, `lifecycle-runtime-compose`, `lifecycle-viewmodel-compose`, `room-runtime`, `room-ktx`, `room-compiler`, `biometric`, `credentials`, `exifinterface`) — Copyright © The Android Open Source Project
 - **Kotlin Coroutines** (`org.jetbrains.kotlinx:kotlinx-coroutines-android`) — Copyright © JetBrains s.r.o. and Kotlin Programming Language contributors
 - **Google Tink for Android** (`com.google.crypto.tink:tink-android`) — Copyright © Google LLC
 - **Gradle Wrapper** (`gradlew`, `gradlew.bat`, `gradle/wrapper/*`) — Copyright © 2015–2021 the original authors

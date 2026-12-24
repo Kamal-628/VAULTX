@@ -1,46 +1,114 @@
 package com.vaultx.app.storage
 
 import java.io.File
+import java.io.FileInputStream
 import java.io.FileOutputStream
+import java.nio.channels.FileChannel
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
+import java.nio.file.StandardOpenOption
 
 /**
- * Crash-safe atomic file writer: writes to a sibling `.tmp` file, flushes/syncs to disk,
- * keeps the previous good copy as `.bak`, then atomically renames into place.
+ * Crash-safe atomic file writer:
+ * 1. Writes the new payload to a sibling `.tmp` file, flushes, and `fsync`s it.
+ * 2. When `keepBackup` is true and a non-empty [target] exists, copies [target] to `.bak.tmp`,
+ *    flushes/`fsync`s it, and atomically swaps `.bak.tmp` -> `.bak` (never deletes the only
+ *    recoverable `.bak` before the replacement is synced on disk).
+ * 3. Atomically moves `.tmp` -> [target] and best-effort `fsync`s the parent directory.
  */
 object AtomicFileWriter {
     fun writeBytes(target: File, bytes: ByteArray, keepBackup: Boolean = true) {
-        target.parentFile?.mkdirs()
-        val temp = File(target.parentFile, "${target.name}.tmp")
-        val backup = File(target.parentFile, "${target.name}.bak")
+        val parent = target.parentFile
+        parent?.mkdirs()
+        val temp = File(parent, "${target.name}.tmp")
+        val backupTemp = File(parent, "${target.name}.bak.tmp")
+        val backup = File(parent, "${target.name}.bak")
         try {
-            FileOutputStream(temp).use { fos ->
-                fos.write(bytes)
-                fos.flush()
-                runCatching { fos.fd.sync() }
+            writeAndSync(temp, bytes)
+
+            if (keepBackup && target.exists() && target.length() > 0L) {
+                copyAndSync(target, backupTemp)
+                moveAtomically(backupTemp, backup)
+                syncDirectory(parent)
             }
-            if (keepBackup && target.exists()) {
-                if (backup.exists()) backup.delete()
-                target.copyTo(backup, overwrite = true)
-            }
-            if (!temp.renameTo(target)) {
-                // Fallback on filesystems where rename over existing fails
-                temp.copyTo(target, overwrite = true)
-                temp.delete()
-            }
+
+            moveAtomically(temp, target)
+            syncDirectory(parent)
         } catch (e: Exception) {
-            temp.delete()
+            runCatching { temp.delete() }
+            runCatching { backupTemp.delete() }
             throw e
         }
     }
 
-    fun readBytesWithFallback(target: File): ByteArray? {
+    /**
+     * Reads [target], falling back to `.bak` when [target] is missing, empty, unreadable, or
+     * fails the optional [isValid] integrity predicate (e.g., corrupted non-empty JSON/envelope).
+     */
+    fun readBytesWithFallback(
+        target: File,
+        isValid: ((ByteArray) -> Boolean)? = null
+    ): ByteArray? {
         if (target.exists() && target.length() > 0L) {
-            return runCatching { target.readBytes() }.getOrNull()
+            val primary = runCatching { target.readBytes() }.getOrNull()
+            if (primary != null && (isValid == null || isValid(primary))) {
+                return primary
+            }
         }
         val backup = File(target.parentFile, "${target.name}.bak")
         if (backup.exists() && backup.length() > 0L) {
-            return runCatching { backup.readBytes() }.getOrNull()
+            val fallback = runCatching { backup.readBytes() }.getOrNull()
+            if (fallback != null && (isValid == null || isValid(fallback))) {
+                return fallback
+            }
         }
         return null
+    }
+
+    private fun writeAndSync(dest: File, bytes: ByteArray) {
+        FileOutputStream(dest).use { fos ->
+            fos.write(bytes)
+            fos.flush()
+            fos.fd.sync()
+        }
+    }
+
+    private fun copyAndSync(src: File, dest: File) {
+        FileInputStream(src).use { fis ->
+            FileOutputStream(dest).use { fos ->
+                fis.copyTo(fos)
+                fos.flush()
+                fos.fd.sync()
+            }
+        }
+    }
+
+    private fun moveAtomically(src: File, dest: File) {
+        val moved = runCatching {
+            Files.move(
+                src.toPath(),
+                dest.toPath(),
+                StandardCopyOption.ATOMIC_MOVE,
+                StandardCopyOption.REPLACE_EXISTING
+            )
+            true
+        }.getOrElse {
+            runCatching {
+                Files.move(src.toPath(), dest.toPath(), StandardCopyOption.REPLACE_EXISTING)
+                true
+            }.getOrDefault(false)
+        }
+        if (!moved && !src.renameTo(dest)) {
+            throw java.io.IOException("Atomic rename failed for ${dest.name}; existing file preserved.")
+        }
+    }
+
+    private fun syncDirectory(dir: File?) {
+        if (dir == null || !dir.isDirectory) return
+        runCatching {
+            FileChannel.open(dir.toPath(), StandardOpenOption.READ).use { channel ->
+                channel.force(true)
+            }
+        }
     }
 }

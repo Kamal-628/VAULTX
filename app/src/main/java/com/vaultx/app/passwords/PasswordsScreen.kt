@@ -105,6 +105,7 @@ import com.vaultx.app.passwords.passkeys.PasskeyProviderStatus
 import com.vaultx.app.passwords.passkeys.PasskeyProviderSupport
 import com.vaultx.app.passwords.passkeys.PasskeyRecord
 import com.vaultx.app.security.SecureClipboard
+import com.vaultx.app.storage.BoundedStreamReader
 import com.vaultx.app.ui.ColoredPasswordDisplay
 import com.vaultx.app.ui.GlassButton
 import com.vaultx.app.ui.GlassCard
@@ -157,7 +158,7 @@ fun PasswordsScreen(
     unlocked: Boolean,
     payload: PasswordVaultPayload,
     canUseBiometric: Boolean,
-    flagSecureEnabled: Boolean = false,
+    flagSecureEnabled: Boolean = true,
     requireAuthForSensitive: Boolean = false,
     onAuthenticateSensitive: (reason: String, onSuccess: () -> Unit) -> Unit = { _, ok -> ok() },
     onRequestBiometricUnlock: (cipher: Cipher, onSuccess: (Cipher?) -> Unit, onError: (String?) -> Unit) -> Unit = { _, _, onErr ->
@@ -232,14 +233,23 @@ fun PasswordsScreen(
     val csvLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
         scope.launch {
+            var readError: String? = null
             val result = withContext(Dispatchers.IO) {
                 runCatching {
-                    val text = context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }.orEmpty()
+                    val text = context.contentResolver.openInputStream(uri)?.use { stream ->
+                        BoundedStreamReader.readTextBounded(
+                            stream,
+                            CsvImporter.MAX_CSV_BYTES,
+                            "CSV file is too large (max 5 MB)."
+                        )
+                    }.orEmpty()
                     CsvImporter.importEntries(text)
+                }.onFailure { err ->
+                    readError = err.message
                 }.getOrNull()
             }
             if (result == null || result.entries.isEmpty()) {
-                onShowMessage("No login entries found in that CSV file.", true)
+                onShowMessage(readError ?: "No login entries found in that CSV file.", true)
             } else {
                 pendingCsvPreview = result
             }
@@ -489,7 +499,7 @@ fun PasswordsScreen(
                                 ) {
                                     Text("No passkeys yet", style = MaterialTheme.typography.titleMedium, color = colors.textPrimary)
                                     Text(
-                                        "When a supported Android app asks to create a passkey, choose VAULTX to store a hardware-backed ES256 key on this device.",
+                                        "When a supported Android app asks to create a passkey, choose VAULTX to store a non-exportable ES256 key in Android Keystore on this device.",
                                         style = MaterialTheme.typography.bodyMedium,
                                         color = colors.textMuted,
                                         textAlign = TextAlign.Center
@@ -546,7 +556,10 @@ fun PasswordsScreen(
                     AlertDialog(
                         onDismissRequest = { selectedPasskey = null },
                         containerColor = colors.surface,
-                        title = { Text(latest.displayTitle(), color = colors.textPrimary) },
+                        title = {
+                            ProtectDialogWindow(flagSecureEnabled)
+                            Text(latest.displayTitle(), color = colors.textPrimary)
+                        },
                         text = {
                             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 GlassStatusBadge(
@@ -557,7 +570,8 @@ fun PasswordsScreen(
                                 Text("Account: ${latest.displaySubtitle()}", color = colors.textPrimary, style = MaterialTheme.typography.bodyMedium)
                                 Text("Credential ID: ${latest.shortCredentialId()}", color = colors.textMuted, style = MaterialTheme.typography.labelMedium)
                                 Text("Algorithm: ES256 (EC P-256)", color = colors.textMuted, style = MaterialTheme.typography.labelMedium)
-                                Text("Storage: Non-exportable Android Keystore key", color = colors.textMuted, style = MaterialTheme.typography.labelMedium)
+                                val keySecurityLabel = if (keyPresent) PasskeyKeystore.securityLevel(latest.keystoreAlias).label else "Not on this device"
+                                Text("Storage: Non-exportable · $keySecurityLabel", color = colors.textMuted, style = MaterialTheme.typography.labelMedium)
                                 Text("Sign count: ${latest.signCount}", color = colors.textMuted, style = MaterialTheme.typography.labelMedium)
                                 if (latest.lastUsedAt > 0L) {
                                     Text("Last used: ${dateFmt.format(Date(latest.lastUsedAt))}", color = colors.textMuted, style = MaterialTheme.typography.labelMedium)
@@ -590,7 +604,10 @@ fun PasswordsScreen(
                     AlertDialog(
                         onDismissRequest = { pendingDeletePasskey = null },
                         containerColor = colors.surface,
-                        title = { Text("Delete Passkey?", color = colors.textPrimary) },
+                        title = {
+                            ProtectDialogWindow(flagSecureEnabled)
+                            Text("Delete Passkey?", color = colors.textPrimary)
+                        },
                         text = {
                             Text(
                                 "This permanently deletes the passkey metadata for ${pk.displayTitle()} (${pk.displaySubtitle()}) and removes its non-exportable key from Android Keystore. Remove it from the app or service too.",
@@ -755,6 +772,7 @@ fun PasswordsScreen(
                 PwBucket.NOTES -> VaultEntryType.SECURE_NOTE
                 else -> VaultEntryType.LOGIN
             },
+            flagSecureEnabled = flagSecureEnabled,
             onDismiss = { creatingEntry = false; editingEntry = null; prefilledPassword = null },
             onSave = { entry ->
                 scope.launch {
@@ -805,7 +823,10 @@ fun PasswordsScreen(
         AlertDialog(
             onDismissRequest = { pendingCsvPreview = null },
             containerColor = colors.surface,
-            title = { Text("Import CSV", color = colors.textPrimary) },
+            title = {
+                ProtectDialogWindow(flagSecureEnabled)
+                Text("Import CSV", color = colors.textPrimary)
+            },
             text = {
                 Text(
                     "Import ${result.entries.size} login(s) into your encrypted vault? (${result.skippedRows} empty row(s) skipped.) Delete the plaintext CSV file afterwards.",
@@ -879,7 +900,7 @@ private fun CredentialInsetRow(entry: VaultEntry, onClick: () -> Unit) {
 @Composable
 private fun PasswordDetailDialog(
     entry: VaultEntry,
-    flagSecureEnabled: Boolean = false,
+    flagSecureEnabled: Boolean = true,
     requireAuthForSensitive: Boolean = false,
     onAuthenticateSensitive: (reason: String, onSuccess: () -> Unit) -> Unit = { _, ok -> ok() },
     onBack: () -> Unit,
@@ -1251,7 +1272,7 @@ private fun DetailCopyFieldRow(label: String, value: String, sensitive: Boolean,
 @Composable
 private fun SecurityRecommendationsDialog(
     report: VaultSecurityReport,
-    flagSecureEnabled: Boolean = false,
+    flagSecureEnabled: Boolean = true,
     onOpenEntry: (VaultEntry) -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -1380,7 +1401,7 @@ private fun SecurityRecommendationsDialog(
 /** Exact `10-generator.jpg` Password Generator full-screen view. */
 @Composable
 fun PasswordGeneratorDialog(
-    flagSecureEnabled: Boolean = false,
+    flagSecureEnabled: Boolean = true,
     onDismiss: () -> Unit,
     onUseAsNewLogin: (String) -> Unit = {},
     onCopied: (String) -> Unit
@@ -1687,6 +1708,7 @@ private fun EntryEditorDialog(
     initial: VaultEntry?,
     prefilledPassword: String?,
     defaultType: VaultEntryType,
+    flagSecureEnabled: Boolean = true,
     onDismiss: () -> Unit,
     onSave: (VaultEntry) -> Unit
 ) {
@@ -1709,7 +1731,10 @@ private fun EntryEditorDialog(
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = colors.surface,
-        title = { Text(if (initial == null) "New Item" else "Edit Item", color = colors.textPrimary) },
+        title = {
+            ProtectDialogWindow(flagSecureEnabled)
+            Text(if (initial == null) "New Item" else "Edit Item", color = colors.textPrimary)
+        },
         text = {
             Column(modifier = Modifier.verticalScroll(rememberScrollState()).imePadding(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 VaultSegmentedControl(

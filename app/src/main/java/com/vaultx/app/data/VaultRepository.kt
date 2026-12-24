@@ -5,7 +5,7 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Matrix
 import android.graphics.pdf.PdfRenderer
-import android.media.ExifInterface
+import androidx.exifinterface.media.ExifInterface
 import android.net.Uri
 import android.os.ParcelFileDescriptor
 import android.provider.OpenableColumns
@@ -21,7 +21,9 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import com.vaultx.app.security.MetadataCipher
+import com.vaultx.app.storage.BoundedStreamReader
 import java.io.File
+import java.io.InputStream
 import java.security.MessageDigest
 import java.util.UUID
 
@@ -63,13 +65,17 @@ class VaultRepository(context: Context) {
     /** Runs [block] inside an atomic Room SQLite transaction (rolls back completely on exception). */
     suspend fun <R> runInTransaction(block: suspend () -> R): R = database.withTransaction(block)
 
+    private fun docTitleAad(docId: String): String = "documents|$docId|title"
+    private fun docNoteAad(docId: String): String = "documents|$docId|note"
+    private fun fileNameAad(fileId: String): String = "document_files|$fileId|originalName"
+
     private fun decryptDoc(doc: VaultDocument): VaultDocument = doc.copy(
-        title = metadataCipher.decryptIfEncrypted(doc.title),
-        note = metadataCipher.decryptIfEncrypted(doc.note)
+        title = metadataCipher.decryptIfEncrypted(doc.title, docTitleAad(doc.id)),
+        note = metadataCipher.decryptIfEncrypted(doc.note, docNoteAad(doc.id))
     )
 
     private fun decryptFile(file: VaultDocumentFile): VaultDocumentFile = file.copy(
-        originalName = metadataCipher.decryptIfEncrypted(file.originalName)
+        originalName = metadataCipher.decryptIfEncrypted(file.originalName, fileNameAad(file.id))
     )
 
     private fun decryptDocWithFiles(item: DocumentWithFiles): DocumentWithFiles = DocumentWithFiles(
@@ -78,12 +84,12 @@ class VaultRepository(context: Context) {
     )
 
     fun encryptDocumentForStorage(doc: VaultDocument): VaultDocument = doc.copy(
-        title = metadataCipher.encryptIfPlain(doc.title),
-        note = metadataCipher.encryptIfPlain(doc.note)
+        title = metadataCipher.encryptIfPlain(doc.title, docTitleAad(doc.id)),
+        note = metadataCipher.encryptIfPlain(doc.note, docNoteAad(doc.id))
     )
 
     fun encryptFileForStorage(file: VaultDocumentFile): VaultDocumentFile = file.copy(
-        originalName = metadataCipher.encryptIfPlain(file.originalName)
+        originalName = metadataCipher.encryptIfPlain(file.originalName, fileNameAad(file.id))
     )
 
     suspend fun getDecryptedDocumentsOnce(): List<VaultDocument> = withContext(Dispatchers.IO) {
@@ -95,24 +101,26 @@ class VaultRepository(context: Context) {
     }
 
     /**
-     * Non-destructive one-pass migration encrypting any legacy plaintext `title`, `note`, or
-     * `originalName` rows inside a single atomic Room transaction. Safe to call on every launch.
+     * Non-destructive one-pass migration upgrading any legacy plaintext or `enc:v1:`
+     * `title`, `note`, or `originalName` rows to contextual `enc:v2:` AAD inside a single Room transaction.
      */
     suspend fun migratePlaintextMetadataIfNeeded() = withContext(Dispatchers.IO) {
         runCatching {
             val docs = dao.getAllDocumentsOnce()
             val files = dao.allFiles()
-            val docsToUpdate = docs.filter { d ->
-                (d.title.isNotEmpty() && !MetadataCipher.isEncrypted(d.title)) ||
-                    (d.note.isNotEmpty() && !MetadataCipher.isEncrypted(d.note))
+            val docsToUpdate = docs.mapNotNull { d ->
+                val nextTitle = metadataCipher.upgradeToV2IfNeeded(d.title, docTitleAad(d.id))
+                val nextNote = metadataCipher.upgradeToV2IfNeeded(d.note, docNoteAad(d.id))
+                if (nextTitle != d.title || nextNote != d.note) d.copy(title = nextTitle, note = nextNote) else null
             }
-            val filesToUpdate = files.filter { f ->
-                f.originalName.isNotEmpty() && !MetadataCipher.isEncrypted(f.originalName)
+            val filesToUpdate = files.mapNotNull { f ->
+                val nextName = metadataCipher.upgradeToV2IfNeeded(f.originalName, fileNameAad(f.id))
+                if (nextName != f.originalName) f.copy(originalName = nextName) else null
             }
             if (docsToUpdate.isEmpty() && filesToUpdate.isEmpty()) return@withContext
             database.withTransaction {
-                docsToUpdate.forEach { dao.updateDocument(encryptDocumentForStorage(it)) }
-                filesToUpdate.forEach { dao.updateFile(encryptFileForStorage(it)) }
+                docsToUpdate.forEach { dao.updateDocument(it) }
+                filesToUpdate.forEach { dao.updateFile(it) }
             }
         }
     }
@@ -474,6 +482,25 @@ class VaultRepository(context: Context) {
         }
     }
 
+    /**
+     * Decrypts a stored document file directly in memory with a hard size bound, avoiding
+     * plaintext staging in `cacheDir/preview/` during encrypted backups.
+     */
+    suspend fun readFileBytes(file: VaultDocumentFile): ByteArray = withContext(Dispatchers.IO) {
+        val sourceFile = File(root, file.storageName)
+        check(sourceFile.exists()) { "Stored file is missing." }
+        val codec = codecFor(file.isEncrypted)
+        sourceFile.inputStream().use { rawIn ->
+            codec.wrapInput(rawIn, file.id.toByteArray(Charsets.UTF_8)).use { decoded ->
+                BoundedStreamReader.readBytesBounded(
+                    decoded,
+                    MAX_DOCUMENT_BYTES.toInt(),
+                    "Document exceeds maximum allowed size (100 MB)."
+                )
+            }
+        }
+    }
+
     suspend fun readableTempFile(file: VaultDocumentFile, share: Boolean = false): File =
         withContext(Dispatchers.IO) {
             val dir = File(appContext.cacheDir, if (share) "shared" else "preview").apply { mkdirs() }
@@ -533,23 +560,71 @@ class VaultRepository(context: Context) {
         withContext(Dispatchers.IO) {
             val key = "${file.id}:$maxWidth"
             previewCache.get(key)?.takeIf { !it.isRecycled }?.let { return@withContext it }
-            var rendered: Bitmap? = null
-            withPlainFile(file) { localFile ->
-                rendered = renderLocalFile(localFile, file.mime, page = 0, width = maxWidth).first
+            val bitmap = if (file.mime != "application/pdf") {
+                renderImageFromStoredStream(file, maxWidth)
+            } else {
+                var rendered: Bitmap? = null
+                withPlainFile(file) { localFile ->
+                    rendered = renderLocalFile(localFile, file.mime, page = 0, width = maxWidth).first
+                }
+                rendered ?: error("Preview unavailable.")
             }
-            val bitmap = rendered ?: error("Preview unavailable.")
             previewCache.put(key, bitmap)
             bitmap
         }
 
     suspend fun renderPage(file: VaultDocumentFile, page: Int, width: Int = 1400): Pair<Bitmap, Int> =
         withContext(Dispatchers.IO) {
+            if (file.mime != "application/pdf") {
+                return@withContext renderImageFromStoredStream(file, width) to 1
+            }
             var result: Pair<Bitmap, Int>? = null
             withPlainFile(file) { localFile ->
                 result = renderLocalFile(localFile, file.mime, page = page, width = width)
             }
             result ?: error("Preview unavailable.")
         }
+
+    /**
+     * Decodes encrypted or plain stored images strictly via streams (zero plaintext temp files
+     * written to `cacheDir/preview/`).
+     */
+    private fun renderImageFromStoredStream(file: VaultDocumentFile, width: Int): Bitmap {
+        val source = File(root, file.storageName)
+        check(source.exists()) { "Stored file is missing." }
+        val codec = codecFor(file.isEncrypted)
+        val aad = file.id.toByteArray(Charsets.UTF_8)
+        val openDecoded: () -> InputStream = {
+            codec.wrapInput(source.inputStream(), aad)
+        }
+        return decodeImageFromStreamProvider(openDecoded, width)
+    }
+
+    private fun decodeImageFromStreamProvider(openStream: () -> InputStream, width: Int): Bitmap {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        openStream().use { BitmapFactory.decodeStream(it, null, bounds) }
+        require(bounds.outWidth > 0) { "This image cannot be displayed." }
+        var sample = 1
+        while (bounds.outWidth / sample > width * 2 || bounds.outHeight / sample > width * 3) {
+            sample *= 2
+        }
+        val orientation = runCatching {
+            openStream().use { input ->
+                ExifInterface(input).getAttributeInt(
+                    ExifInterface.TAG_ORIENTATION,
+                    ExifInterface.ORIENTATION_NORMAL
+                )
+            }
+        }.getOrDefault(ExifInterface.ORIENTATION_NORMAL)
+        val decoded = openStream().use { input ->
+            BitmapFactory.decodeStream(
+                input,
+                null,
+                BitmapFactory.Options().apply { inSampleSize = sample }
+            )
+        } ?: error("This image cannot be displayed.")
+        return applyExifOrientationValue(orientation, decoded)
+    }
 
     /** Decodes a picked content URI into a small preview bitmap (supports images and PDF page 1). */
     suspend fun decodeUriPreview(uri: Uri, maxWidth: Int = 560): Bitmap? = withContext(Dispatchers.IO) {
@@ -562,11 +637,20 @@ class VaultRepository(context: Context) {
     }
 
     private suspend fun decodeBitmapFromUri(uri: Uri, maxWidth: Int): Bitmap? = runCatching {
+        val mime = inspectMime(uri)
+        if (mime.isEmpty()) return@runCatching null
+        if (mime != "application/pdf") {
+            return@runCatching decodeImageFromStreamProvider(
+                openStream = {
+                    appContext.contentResolver.openInputStream(uri)
+                        ?: error("Cannot open selected image.")
+                },
+                width = maxWidth
+            )
+        }
         val dir = File(appContext.cacheDir, "preview").apply { mkdirs() }
-        val temp = File.createTempFile("pick-", ".tmp", dir)
+        val temp = File.createTempFile("pick-", ".pdf", dir)
         try {
-            val mime = inspectMime(uri)
-            if (mime.isEmpty()) return@runCatching null
             appContext.contentResolver.openInputStream(uri)?.use { input ->
                 temp.outputStream().use { out -> input.copyTo(out) }
             } ?: return@runCatching null
@@ -612,6 +696,10 @@ class VaultRepository(context: Context) {
                 ExifInterface.ORIENTATION_NORMAL
             )
         }.getOrDefault(ExifInterface.ORIENTATION_NORMAL)
+        return applyExifOrientationValue(orientation, bitmap)
+    }
+
+    private fun applyExifOrientationValue(orientation: Int, bitmap: Bitmap): Bitmap {
         val matrix = Matrix()
         when (orientation) {
             ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> matrix.setScale(-1f, 1f)

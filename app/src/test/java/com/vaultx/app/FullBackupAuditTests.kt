@@ -59,18 +59,21 @@ class FullBackupAuditTests {
                 category = DocumentCategories.INSURANCE
             )
         )
+        val jpg1 = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 1, 2, 3)
+        val jpg2 = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 4, 5, 6)
+        val pdf1 = "%PDF-".toByteArray(Charsets.US_ASCII)
         val files = listOf(
             BackupDocumentFileBlob(
-                VaultDocumentFile("f_aadhaar_front", "doc_aadhaar", FileRole.FRONT, 0, "image/jpeg", "f_aadhaar_front.dat", "sha1", 6, false, "front.jpg", 100L),
-                byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 1, 2, 3)
+                VaultDocumentFile("f_aadhaar_front", "doc_aadhaar", FileRole.FRONT, 0, "image/jpeg", "f_aadhaar_front.dat", com.vaultx.app.data.VaultRepository.sha256Hex(jpg1), jpg1.size.toLong(), false, "front.jpg", 100L),
+                jpg1
             ),
             BackupDocumentFileBlob(
-                VaultDocumentFile("f_aadhaar_back", "doc_aadhaar", FileRole.BACK, 1, "image/jpeg", "f_aadhaar_back.dat", "sha2", 6, false, "back.jpg", 200L),
-                byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 4, 5, 6)
+                VaultDocumentFile("f_aadhaar_back", "doc_aadhaar", FileRole.BACK, 1, "image/jpeg", "f_aadhaar_back.dat", com.vaultx.app.data.VaultRepository.sha256Hex(jpg2), jpg2.size.toLong(), false, "back.jpg", 200L),
+                jpg2
             ),
             BackupDocumentFileBlob(
-                VaultDocumentFile("f_pdf_1", "doc_pdf", FileRole.SINGLE, 0, "application/pdf", "f_pdf_1.dat", "sha3", 5, false, "policy.pdf", 300L),
-                "%PDF-".toByteArray(Charsets.US_ASCII)
+                VaultDocumentFile("f_pdf_1", "doc_pdf", FileRole.SINGLE, 0, "application/pdf", "f_pdf_1.dat", com.vaultx.app.data.VaultRepository.sha256Hex(pdf1), pdf1.size.toLong(), false, "policy.pdf", 300L),
+                pdf1
             )
         )
         val payload = PasswordVaultPayload(

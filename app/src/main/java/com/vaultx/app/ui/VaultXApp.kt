@@ -121,7 +121,7 @@ fun VaultXApp(
             pwRepo.lock()
             repo.evictMemoryCaches()
             scope.launch { repo.clearSharedCache() }
-            if (state.settings.appLockEnabled && state.hasPin) vm.lockNow()
+            if (state.settings.appLockEnabled) vm.lockNow()
         }
 
         // Single helper: attaches hardware-bound CryptoObject directly when vault bio key is enrolled
@@ -176,22 +176,24 @@ fun VaultXApp(
         }
 
         LockOnBackground(
-            enabled = (state.settings.appLockEnabled && state.hasPin) ||
+            enabled = state.settings.appLockEnabled ||
                 pwUnlocked ||
                 authSessionState.isAuthenticated,
             timeoutSeconds = state.settings.lockTimeoutSeconds,
             suppressLock = suppressLock,
             onClearSuppress = { suppressLock = false },
-            onBackgrounded = { authSession.onAppBackgrounded() },
+            onBackgrounded = { wasSuppressed -> authSession.onAppBackgrounded(suppressed = wasSuppressed) },
             onResumed = { timeoutSecs ->
                 if (authSession.onAppResumed(timeoutSecs)) {
                     pwRepo.lock()
-                    if (state.settings.appLockEnabled && state.hasPin) vm.lockNow()
+                    repo.evictMemoryCaches()
+                    scope.launch { repo.clearSharedCache() }
+                    if (state.settings.appLockEnabled) vm.lockNow()
                 }
             }
         )
 
-        if (state.isLocked && state.settings.appLockEnabled && state.hasPin && !authSessionState.isAuthenticated) {
+        if (state.isLocked && state.settings.appLockEnabled && !authSessionState.isAuthenticated) {
             val bioAvailable = state.settings.biometricEnabled && canUseBiometric()
             AppLockScreen(
                 authBusy = state.authBusy,
@@ -290,6 +292,7 @@ fun VaultXApp(
         val galleryPicker = rememberLauncherForActivityResult(
             ActivityResultContracts.PickMultipleVisualMedia(maxItems = 20)
         ) { uris ->
+            suppressLock = false
             if (uris.isNotEmpty()) vm.startImport(uris, presetCategory = pendingPresetCategory)
             pendingPresetCategory = null
         }
@@ -297,6 +300,7 @@ fun VaultXApp(
         val filePicker = rememberLauncherForActivityResult(
             ActivityResultContracts.OpenMultipleDocuments()
         ) { uris ->
+            suppressLock = false
             if (uris.isNotEmpty()) vm.startImport(uris, presetCategory = pendingPresetCategory)
             pendingPresetCategory = null
         }
@@ -456,7 +460,8 @@ fun VaultXApp(
                                     onSaveCard = { card -> scope.launch { pwRepo.saveCard(card); vm.showMessage("Card saved encrypted", false) } },
                                     onDeleteCard = { id -> scope.launch { pwRepo.deleteCard(id); vm.showMessage("Card removed", false) } },
                                     onToggleFavorite = { id -> scope.launch { pwRepo.toggleCardFavorite(id) } },
-                                    onCopied = { msg -> vm.showMessage(msg, false) }
+                                    onCopied = { msg -> vm.showMessage(msg, false) },
+                                    flagSecureEnabled = state.settings.flagSecureEnabled
                                 )
                             }
                         }
@@ -635,7 +640,8 @@ fun VaultXApp(
                                         onToggleFavorite = vm::toggleFavorite,
                                         onClearRecents = vm::clearRecents,
                                         onPickGallery = { launchGallery(null) },
-                                        onPickFiles = { launchFiles(null) }
+                                        onPickFiles = { launchFiles(null) },
+                                        flagSecureEnabled = state.settings.flagSecureEnabled
                                     )
                                 }
                             }
@@ -678,7 +684,7 @@ fun VaultXApp(
                     if (enabled) {
                         val encCipher = pwRepo.prepareBiometricEnableCipher()
                         if (encCipher == null) {
-                            vm.showMessage("Biometric hardware key unavailable on this device.", isError = true)
+                            vm.showMessage("Biometric Keystore key unavailable on this device.", isError = true)
                         } else {
                             suppressLock = true
                             onRequestBiometric(
@@ -693,7 +699,7 @@ fun VaultXApp(
                                     val ok = authedCipher != null && pwRepo.finalizeBiometricEnable(authedCipher)
                                     pwBiometricEnabled = ok
                                     vm.showMessage(
-                                        if (ok) "Hardware-bound fingerprint unlock enabled"
+                                        if (ok) "Fingerprint unlock enabled (${pwRepo.biometricKeySecurityLevel().label})"
                                         else "Unable to bind fingerprint key",
                                         isError = !ok
                                     )
@@ -784,6 +790,7 @@ fun VaultXApp(
 
         if (showImportSheet) {
             ModalBottomSheet(onDismissRequest = { showImportSheet = false }, containerColor = colors.surface) {
+                ProtectDialogWindow(state.settings.flagSecureEnabled)
                 Column(
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 28.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)

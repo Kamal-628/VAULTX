@@ -41,6 +41,7 @@ fun RecentsScreen(
     onClearRecents: () -> Unit,
     onPickGallery: () -> Unit,
     onPickFiles: () -> Unit,
+    flagSecureEnabled: Boolean = true,
     modifier: Modifier = Modifier
 ) {
     var confirmClear by remember { mutableStateOf(false) }
@@ -98,7 +99,10 @@ fun RecentsScreen(
         AlertDialog(
             onDismissRequest = { confirmClear = false },
             containerColor = SurfaceDark,
-            title = { Text("Clear recently opened?", color = TextPrimary) },
+            title = {
+                ProtectDialogWindow(flagSecureEnabled)
+                Text("Clear recently opened?", color = TextPrimary)
+            },
             text = {
                 Text(
                     "This clears only your recent-access history. All saved documents stay in VAULTX.",

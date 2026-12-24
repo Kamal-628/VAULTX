@@ -215,7 +215,7 @@ class VaultXUltimateTests {
                         sortOrder = 0,
                         mime = "application/pdf",
                         storageName = "file-1.dat",
-                        sha256 = "abc",
+                        sha256 = com.vaultx.app.data.VaultRepository.sha256Hex(sampleFileBytes),
                         sizeBytes = sampleFileBytes.size.toLong()
                     ),
                     contentBytes = sampleFileBytes

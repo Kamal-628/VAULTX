@@ -109,6 +109,7 @@ fun WalletScreen(
     onDeleteCard: (String) -> Unit,
     onToggleFavorite: (String) -> Unit,
     onCopied: (String) -> Unit,
+    flagSecureEnabled: Boolean = true,
     modifier: Modifier = Modifier
 ) {
     var editingCard by remember { mutableStateOf<WalletBankCard?>(null) }
@@ -258,7 +259,7 @@ fun WalletScreen(
         var flipped by rememberSaveable(latest.id) { mutableStateOf(false) }
         var revealNum by rememberSaveable(latest.id) { mutableStateOf(false) }
 
-        GlassBottomSheet(onDismissRequest = { selectedCard = null }) {
+        GlassBottomSheet(onDismissRequest = { selectedCard = null }, flagSecureEnabled = flagSecureEnabled) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -346,6 +347,7 @@ fun WalletScreen(
     if (creatingCard || editingCard != null) {
         WalletCardEditorDialog(
             initial = editingCard,
+            flagSecureEnabled = flagSecureEnabled,
             onDismiss = { creatingCard = false; editingCard = null },
             onSave = { card ->
                 onSaveCard(card)
@@ -360,6 +362,7 @@ fun WalletScreen(
 @Composable
 private fun WalletCardEditorDialog(
     initial: WalletBankCard?,
+    flagSecureEnabled: Boolean = true,
     onDismiss: () -> Unit,
     onSave: (WalletBankCard) -> Unit
 ) {
@@ -377,6 +380,7 @@ private fun WalletCardEditorDialog(
 
     GlassDialog(
         onDismissRequest = onDismiss,
+        flagSecureEnabled = flagSecureEnabled,
         fullScreen = false
     ) {
         Column(
