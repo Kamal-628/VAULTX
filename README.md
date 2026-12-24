@@ -98,7 +98,7 @@ Get the latest signed production Android APK from **[GitHub Releases](https://gi
 | Android 14+ Passkeys (`CredentialProviderService`) | **Experimental (native apps only)** | Device-bound ES256 (`AndroidKeyStore`); browser web-origin passkeys are **disabled** (`EMPTY_ALLOWLIST`) |
 | Background auto-backup (WorkManager) | **Planned** | Preference toggle persists; background execution not yet wired |
 | Verified browser passkey allowlist | **Planned** | Chrome/Firefox signing certs not yet configured |
-| Release signing & Play / public OAuth verification | **Planned** | Env-var / `local.properties` signing wired; keystore & Cloud Console Production verification pending |
+| Release signing (GitHub APK) | **Implemented** | v0.2.0 APK is release-signed; Play Store release & public OAuth Production verification still pending |
 
 ---
 
@@ -196,7 +196,8 @@ adb shell am start -n com.vaultx.passkeytester/.MainActivity
 
 - [ ] Configure verified privileged browser allowlist for web-origin passkeys (Chrome, Firefox, etc.)
 - [ ] Optional SQLCipher / encrypted Room metadata storage for document titles, notes, and search history
-- [ ] Release signing workflow & Play-ready OAuth Production verification
+- [x] Release signing for GitHub APK releases
+- [ ] Play Store release & Play-ready OAuth Production verification
 - [ ] Background WorkManager scheduling for opt-in automatic encrypted backups
 - [ ] Instrumented on-device Android Keystore, BiometricPrompt, and Room rollback test suite
 - [ ] Independent third-party security audit before recommending real sensitive production use
