@@ -10,37 +10,42 @@ VAULTX is an offline-first Android personal document organizer, reference card w
 
 ---
 
-## Download VAULTX
+## Latest Release — VAULTX v1.0.0
 
-Get the latest signed production Android APK from **[GitHub Releases](https://github.com/Kamal-628/VAULTX/releases/tag/v0.2.0)**:
+Get the latest signed production Android APK from **[GitHub Releases (`v1.0.0`)](https://github.com/Kamal-628/VAULTX/releases/tag/v1.0.0)**:
 
-- **Latest code release:** `v1.0.0` (`versionCode = 2`) — see [CHANGELOG.md](CHANGELOG.md), [RELEASE_NOTES_v1.0.md](RELEASE_NOTES_v1.0.md), and [PRIVACY_POLICY.md](PRIVACY_POLICY.md). *(Signed `v1.0.0` APK/AAB upload awaits maintainer release signing; prior published signed APK below is `v0.2.0`.)*
-- **Published signed APK (v0.2.0):** **[VAULTX-v0.2.0.apk](https://github.com/Kamal-628/VAULTX/releases/download/v0.2.0/VAULTX-v0.2.0.apk)**
-- **SHA-256 Checksum File:** [VAULTX-v0.2.0.apk.sha256](https://github.com/Kamal-628/VAULTX/releases/download/v0.2.0/VAULTX-v0.2.0.apk.sha256)
-- **Version:** `v0.2.0` (`versionCode = 1`)
-- **APK Size:** `44.47 MiB` (`46,626,771` bytes)
-- **Supported Android Version:** Android 8.0+ (`minSdk 26`, `targetSdk 35`); **Android 14+ (API 34+)** required for system passkeys
-- **APK SHA-256 Checksum:** `bd07c039d1cf0fd1dbc80bae99efd84aecd1213da0db4afdaab3b2641ce03da7`
+- **Direct APK Download:** **[VAULTX-v1.0.0.apk](https://github.com/Kamal-628/VAULTX/releases/download/v1.0.0/VAULTX-v1.0.0.apk)**
+- **SHA-256 Checksum File:** [VAULTX-v1.0.0.apk.sha256](https://github.com/Kamal-628/VAULTX/releases/download/v1.0.0/VAULTX-v1.0.0.apk.sha256)
+- **Version:** `v1.0.0` (`versionCode = 2`)
+- **APK Size:** `44.58 MiB` (`46,743,782` bytes)
+- **Supported Android Version:** Android 8.0+ (`minSdk = 26`, `targetSdk = 35`); **Android 14+ (API 34+)** required for system passkeys
+- **APK SHA-256 Checksum:** `e3d47de9b6395e9770fd210a4c9920278e2ff2e0b8dbfd8e09db05b503d6e735`
+- **Signature Schemes:** APK Signature Scheme **v2** & **v3** (`v1 = false`, RSA 4096-bit)
 - **Signing Cert SHA-256:** `44:F8:DB:39:5A:C2:92:7D:50:81:E2:F8:D3:9F:A7:50:F0:C1:42:6E:33:AB:43:2A:A1:C4:B2:39:0B:FB:84:E1`
-- **Source Code & License:** [github.com/Kamal-628/VAULTX](https://github.com/Kamal-628/VAULTX) — [MIT License](LICENSE) & [Third-Party Notices](THIRD_PARTY_NOTICES.md)
+- **Documentation:** [CHANGELOG.md](CHANGELOG.md) · [RELEASE_NOTES_v1.0.md](RELEASE_NOTES_v1.0.md) · [PRIVACY_POLICY.md](PRIVACY_POLICY.md) · [MIT License](LICENSE) · [Third-Party Notices](THIRD_PARTY_NOTICES.md)
 
-### Installation Instructions
-1. Download `VAULTX-v0.2.0.apk` and `VAULTX-v0.2.0.apk.sha256` from the release page.
+### Installation & Upgrade Instructions
+1. Download `VAULTX-v1.0.0.apk` and `VAULTX-v1.0.0.apk.sha256` from the **[v1.0.0 release page](https://github.com/Kamal-628/VAULTX/releases/tag/v1.0.0)**.
 2. *(Recommended)* Verify the download checksum:
    ```bash
-   sha256sum -c VAULTX-v0.2.0.apk.sha256
+   # Linux / macOS
+   sha256sum -c VAULTX-v1.0.0.apk.sha256
+
+   # Windows (PowerShell)
+   Get-FileHash .\VAULTX-v1.0.0.apk -Algorithm SHA256
    ```
-   Expected hash: `bd07c039d1cf0fd1dbc80bae99efd84aecd1213da0db4afdaab3b2641ce03da7`
-3. Open `VAULTX-v0.2.0.apk` on your Android phone (allow **Install unknown apps** for your browser/file manager if prompted), or install via ADB:
+   Expected hash: `e3d47de9b6395e9770fd210a4c9920278e2ff2e0b8dbfd8e09db05b503d6e735`
+3. Open `VAULTX-v1.0.0.apk` on your Android phone (allow **Install unknown apps** for your browser/file manager if prompted), or install via ADB:
    ```bash
-   adb install -r VAULTX-v0.2.0.apk
+   adb install -r VAULTX-v1.0.0.apk
    ```
 
-> **Important Warnings Before Installing:**
+> **Important Warnings Before Installing or Upgrading:**
+> - **Upgrading from signed `v0.2.0` → `v1.0.0`:** Both APKs share the exact same release certificate (`44:F8:DB:39:...`), so `v1.0.0` upgrades in place (`versionCode 1 → 2`) while preserving encrypted data. **Always create a fresh encrypted `.vaultx` backup first.**
 > - **Debug → Release upgrade:** If you previously installed a debug-signed build, Android will refuse to install over it because signing certificates differ. **Create an encrypted local `.vaultx` backup first** before removing a debug build.
-> - **Security notice:** VAULTX has passed automated unit tests and internal audits, **not** an independent third-party security audit. Do **not** store CVV, ATM PIN, UPI PIN, banking OTP secrets, or internet banking passwords.
+> - **Security notice:** VAULTX has passed automated unit tests and internal security audits, **not** an independent third-party security audit. Do **not** store CVV, ATM PIN, UPI PIN, banking OTP secrets, or internet banking passwords.
 > - **Google Drive OAuth status:** While Google Cloud's OAuth consent screen remains in **Testing**, only listed test users can authorize Google Drive sync. **Local encrypted `.vaultx` backup and restore works offline for everyone immediately.**
-> - **Passkeys:** Device-bound (`AndroidKeyStore`) and native-app only — private keys are **not** backed up to Google Drive, and browser web-origin passkeys are currently disabled.
+> - **Passkeys:** Device-bound (`AndroidKeyStore`) and native-app only (API 34+) — private keys are **not** backed up to Google Drive, and browser web-origin passkeys are currently disabled.
 
 ---
 
@@ -64,8 +69,8 @@ Get the latest signed production Android APK from **[GitHub Releases](https://gi
 - Logins, categories, password history, password/passphrase/PIN generator, strength & reuse audit, secure notes, Wi-Fi records, and 30-day Recently Deleted recovery.
 - Offline **RFC 6238 TOTP authenticator** with animated countdown ring.
 - **Sensitive clipboard auto-clear** (`EXTRA_IS_SENSITIVE`, 30s passwords / 20s TOTP codes).
-- Android **AutofillService** with strict host/package boundary matching (blocks phishing substring matches) and lock-session checks.
-- RFC 4180 CSV import (size & row capped) with user review before saving.
+- Android **AutofillService** with strict official Mozilla Public Suffix List (`public_suffix_list.dat`) validation, exact native package matching, and fail-closed browser verification (`VERIFIED_BROWSERS` currently empty).
+- RFC 4180 CSV import (stream-bounded size, password length, and row caps, plus validated raw Base32 TOTP import) with user review before saving.
 
 ### Android 14+ Passkey Provider (`CredentialProviderService`)
 - Genuine system credential provider registered via `androidx.credentials:credentials:1.5.0` for Android 14 (API 34+) devices (gracefully reports `Requires Android 14+` on API 26–33).
@@ -93,13 +98,14 @@ Get the latest signed production Android APK from **[GitHub Releases](https://gi
 | Default document file encryption (Tink `AES256_GCM_HKDF_4KB`) | **Implemented & unit-tested** | Default ON for new imports; read-back SHA-256 verified before deleting originals during migration |
 | Field-level Room metadata & Drive pref encryption (`enc:v2:` contextual AAD) | **Implemented & unit-tested** | Encrypts `title`, `note`, `originalName`, recent searches, and Drive account metadata; dual-reads legacy `enc:v1:`/plaintext |
 | Encrypted Card Wallet (vertical carousel, 3D flip, masked numbers) | **Implemented & unit-tested** | Reference only — never stores CVV, ATM PIN, UPI PIN, or OTP |
-| Password manager, generator, audit, CSV import, TOTP (RFC 6238), Autofill | **Implemented & unit-tested** | Zero-plaintext `passwords.vaultx`; phishing-resistant Autofill matcher |
+| Password manager, generator, audit, CSV import, TOTP (RFC 6238), Autofill | **Implemented & unit-tested** | Zero-plaintext `passwords.vaultx`; official PSL matcher; fail-closed browser verification (`VERIFIED_BROWSERS` empty) |
 | `FLAG_SECURE` screenshot & recents protection | **Implemented (default ON)** | Applied to screens, sensitive dialogs, `AlertDialog`s, and bottom sheets; fail-safe `true` defaults |
-| Multi-user Google Drive backup (`drive.file` scope) | **Implemented (Testing OAuth)** | Per-account cloud namespaces; live multi-account testing & Production OAuth verification pending |
-| Android 14+ Passkeys (`CredentialProviderService`) | **Experimental (native apps only)** | Device-bound ES256 (`AndroidKeyStore`); browser web-origin passkeys are **disabled** (`EMPTY_ALLOWLIST`) |
-| Background auto-backup (WorkManager) | **Planned** | Preference toggle persists; background execution not yet wired |
-| Verified browser passkey allowlist | **Planned** | Chrome/Firefox signing certs not yet configured |
-| Release signing (GitHub APK) | **Implemented** | `v2 + v3` signing enabled (`v1 = false`); v0.2.0 and v1.0.0 APKs are release-signed (v1.0.0 installed & tested on device); Play Store release & public OAuth Production verification still pending |
+| Multi-user Google Drive backup (`drive.file` scope) | **Implemented (OAuth Testing)** | Per-account cloud namespaces; OAuth consent screen remains in **Testing** (listed test users only) |
+| Android 14+ Passkeys (`CredentialProviderService`) | **Implemented (native apps only)** | Device-bound ES256 (`AndroidKeyStore`, API 34+); **browser web-origin passkeys disabled** (`EMPTY_ALLOWLIST`) |
+| Background auto-backup (WorkManager) | **Not implemented** | Preference toggle persists; scheduled background execution is not yet implemented |
+| Verified browser passkey allowlist | **Disabled** | Official vendor signing certificates are not yet pinned (`VERIFIED_BROWSERS` empty) |
+| Release signing (GitHub APK) | **Completed** | `v2 + v3` signing enabled (`v1 = false`, RSA 4096-bit); signed `v1.0.0` APK published on GitHub Releases & tested on device |
+| Independent third-party security audit | **Not completed** | Internal audits & automated unit tests only — no external certification |
 
 ---
 
@@ -113,12 +119,12 @@ Get the latest signed production Android APK from **[GitHub Releases](https://gi
 ./gradlew -p passkey-tester clean testDebugUnitTest assembleDebug --no-daemon
 ```
 
-**Latest local verification results (`v1.0.0`):**
+**Latest verification results (`v1.0.0`):**
 - **Unit tests:** `98 / 98` passed (`0` failures, `0` errors, `0` skipped) across 16 suites.
 - **Android Lint:** `0` errors, `27` warnings (`[ExifInterface]` eliminated; `lintVitalRelease` passed).
 - **Debug APK:** Built cleanly (`app/build/outputs/apk/debug/app-debug.apk`, `62M`, `com.vaultx.app`).
-- **Release APK / AAB (unsigned — R8 & resource shrinking verified):** `app-release-unsigned.apk` (`45M`) and `app-release.aab` (`26M`). Signed release build requires the maintainer's keystore; physical device smoke testing not executed in this environment.
-- **Note:** Automated JVM unit tests do **not** replace instrumented on-device testing of Android Keystore TEE/StrongBox, `BiometricPrompt`, `FLAG_SECURE` window flags, live two-account Google Drive sync, or third-party app passkey flows.
+- **Signed Release APK:** Built with R8 shrinking and resource shrinking, signed with APK Signature Scheme **v2 + v3** (`v1 = false`, RSA 4096-bit), published as `VAULTX-v1.0.0.apk` (`44.58 MiB`), and installed/tested on physical device.
+- **Note:** Automated JVM unit tests do **not** replace instrumented on-device testing across multiple Android versions or an independent third-party security audit.
 
 ---
 
@@ -130,10 +136,10 @@ app/src/main/java/com/vaultx/app/
 ├── backup/          # VXBK encrypted archive codec, Google Drive REST client & Identity Services auth
 ├── data/            # Room DB, DAO, FileProvider helpers, Tink optional Privacy Mode codec, search & prefs
 ├── ocr/             # Bundled offline ML Kit text recognition & heuristic document classifier
-├── passwords/       # Encrypted vault repository, generator, security audit, CSV importer, AutofillService
+├── passwords/       # Encrypted vault repository, generator, audit, CSV importer, AutofillBrowserVerifier (PSL), AutofillService
 │   └── passkeys/    # Android 14+ CredentialProviderService, WebAuthn/CBOR/COSE & Keystore EC P-256 manager
-├── security/        # PortableCrypto, VaultCrypto, PinManager (monotonic backoff), AuthSessionManager, SecureClipboard
-├── storage/         # Crash-safe AtomicFileWriter
+├── security/        # PortableCrypto, VaultCrypto, MetadataCipher (enc:v2:), KeystoreSecurityInspector, PinManager, AuthSessionManager, SecureClipboard
+├── storage/         # Crash-safe AtomicFileWriter & BoundedStreamReader
 ├── ui/              # Theme tokens, glassmorphism system, MotionEffects, Home, Documents, Search, Settings
 └── wallet/          # Reference card models, 3D flippable card faces, vertical carousel Wallet screen
 
@@ -149,10 +155,10 @@ passkey-tester/      # Standalone companion app (com.vaultx.passkeytester) for l
 - **Not independently audited:** VAULTX has undergone automated unit tests and internal source-level security checks, **not** an independent third-party penetration test or formal cryptographic audit.
 - **Verified protections:**
   - `passwords.vaultx` encrypts all passwords, TOTP secrets, Wi-Fi credentials, secure notes, wallet cards, and passkey metadata with AES-256-GCM and a PBKDF2-HMAC-SHA256-wrapped 256-bit random key.
-  - Android Keystore protects PIN metadata (`vaultx_pin_meta_aes_v1`), biometric vault wrapping (`vaultx_pw_bio_vk_v2`, invalidated safely on enrollment change), optional document streaming encryption (`vaultx_documents_master`), and device-bound passkey EC P-256 private keys (`vaultx_pk_*`).
-  - `android:allowBackup="false"` with all domains excluded in `backup_rules.xml` and `data_extraction_rules.xml`.
+  - Android Keystore protects PIN metadata (`vaultx_pin_meta_aes_v1`, AAD-bound `pin_blob_version = 2`), biometric vault wrapping (`vaultx_pw_bio_vk_v2`, invalidated safely on enrollment change), `enc:v2:` contextual-AAD metadata & Drive preferences, optional document streaming encryption (`vaultx_documents_master`), and device-bound passkey EC P-256 private keys (`vaultx_pk_*`). Runtime Keystore tier (`StrongBox` / `TEE` / `Software`) is inspected via `KeystoreSecurityInspector`.
+  - `android:allowBackup="false"` with all domains excluded in `backup_rules.xml` and `data_extraction_rules.xml`, plus explicit `network_security_config.xml` (`cleartextTrafficPermitted="false"`, system trust anchors only).
   - No `Log.*`, `println`, `WebView`, or `file://` URI exposure in `app/src/main/java/`.
-  - `GoogleDriveClient` validates Drive IDs, escapes queries, enforces HTTPS, disables redirects, and caps download size (`128 MiB`).
+  - `GoogleDriveClient` validates Drive IDs and filenames, escapes queries, paginates via `nextPageToken`, retries idempotent requests only with capped backoff, enforces HTTPS, disables redirects, and caps download size (`128 MiB`).
 - **Known limitations:**
   - **One local vault per app installation:** Switching Google accounts isolates cloud backup folders, history, tokens, and sync reports (`acct_<sha256>_*`), **not** local device profiles (`vaultx_organizer.db`, `vault_docs/`, and `passwords.vaultx` remain single-profile per Android OS user).
   - **Remaining unencrypted structural database metadata:** `category`, `isFavorite`, `createdAt`, `updatedAt`, `lastAccessedAt`, `sha256`, `mime`, and `sizeBytes` remain unencrypted in app-private SQLite for indexing and duplicate detection.
@@ -198,8 +204,8 @@ adb shell am start -n com.vaultx.passkeytester/.MainActivity
 
 - [ ] Configure verified privileged browser allowlist for web-origin passkeys (Chrome, Firefox, etc.)
 - [ ] Optional SQLCipher / encrypted Room metadata storage for document titles, notes, and search history
-- [x] Release signing for GitHub APK releases
-- [ ] Play Store release & Play-ready OAuth Production verification
+- [x] Release signing for GitHub APK releases (`v2 + v3`, `v1 = false`)
+- [ ] Google OAuth consent screen Production verification (and optional Play Store release)
 - [ ] Background WorkManager scheduling for opt-in automatic encrypted backups
 - [ ] Instrumented on-device Android Keystore, BiometricPrompt, and Room rollback test suite
 - [ ] Independent third-party security audit before recommending real sensitive production use
