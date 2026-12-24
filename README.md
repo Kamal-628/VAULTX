@@ -172,7 +172,9 @@ adb shell am start -n com.vaultx.passkeytester/.MainActivity
 
 ## License
 
-No `LICENSE` file is currently included in this repository. All rights remain reserved by the project owner until a license is explicitly chosen and added.
+The original source code of VAULTX is released under the **[MIT License](LICENSE)** — free to use, copy, modify, merge, publish, distribute, sublicense, and/or sell, provided the copyright and license notice are preserved.
+
+Third-party attributions and important distinctions (including Apache 2.0 libraries, the My Purse MIT reference notice, confirmation that no Vaultly CC BY-NC 4.0 code/wordlists/assets were copied, and Google's proprietary binary SDK terms for compiled APKs containing ML Kit and Play Services Auth) are documented in **[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)**.
 
 ---
 
