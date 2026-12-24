@@ -48,30 +48,13 @@ VAULTX keeps your personal documents, reference cards, passwords, TOTP verificat
 
 ---
 
-## Pre-Publication Signing & Physical Device Checklist
+## Published GitHub Release (`v1.0.0`)
 
-The repository's build environment does **not** contain the production keystore or a connected Android device. Before publishing v1.0.0:
-
-1. Provide the existing authorized release signing keystore via environment variables (`VAULTX_KEYSTORE_PATH`, `VAULTX_KEYSTORE_PASSWORD`, `VAULTX_KEY_ALIAS`, `VAULTX_KEY_PASSWORD`) or ignored `local.properties` (`vaultx.keystore.*`). **Never commit signing credentials.**
-2. Build signed artifacts:
-   ```bash
-   ./gradlew assembleRelease bundleRelease --offline
-   ```
-   *(If pinning `androidx.exifinterface:exifinterface:1.3.7` explicitly in `app/build.gradle.kts`, run once online before switching back to `--offline`.)*
-3. Verify APK signatures (`v2` and `v3` true, `v1` false) and package metadata:
-   ```bash
-   apksigner verify --print-certs --verbose app/build/outputs/apk/release/app-release.apk
-   jarsigner -verify app/build/outputs/bundle/release/app-release.aab
-   ```
-4. Generate SHA-256 checksums (`sha256sum`) for both APK and AAB.
-5. Install on a physical Android device (API 26–35; test passkeys on API 34+) and run full smoke tests:
-   - Master password & PIN creation/unlock/lockout/change
-   - Biometric unlock & enrollment-change recovery
-   - Password vault, Autofill, and passkeys (via `passkey-tester`)
-   - TOTP codes & clipboard clearing on lock
-   - Document import (Photo Picker/SAF), EXIF orientation, PDF preview, and sharing
-   - Card Wallet create/flip/reveal/delete
-   - Local `.vaultx` backup/restore & two-account Google Drive backup/restore
-   - Privacy Mode encryption migration & recovery
-   - Auto-lock timeout (incl. abandoned picker/share), `FLAG_SECURE` on dialogs/sheets
-6. Move Google Cloud OAuth consent screen from **Testing** to **Production** (with release SHA-1 registered for `com.vaultx.app`) if offering Google Drive sync publicly.
+- **Release URL:** https://github.com/Kamal-628/VAULTX/releases/tag/v1.0.0
+- **Signed APK:** `VAULTX-v1.0.0.apk` (`44.58 MiB` / `46,743,782` bytes)
+- **APK SHA-256:** `e3d47de9b6395e9770fd210a4c9920278e2ff2e0b8dbfd8e09db05b503d6e735`
+- **Checksum File:** `VAULTX-v1.0.0.apk.sha256`
+- **Signing Schemes:** APK Signature Scheme **v2** & **v3** (`v1 = false`, RSA 4096-bit)
+- **Signing Cert SHA-256:** `44:F8:DB:39:5A:C2:92:7D:50:81:E2:F8:D3:9F:A7:50:F0:C1:42:6E:33:AB:43:2A:A1:C4:B2:39:0B:FB:84:E1`
+- **Distribution:** GitHub Releases only (Google Play Store publication is not planned for `v1.0.0`).
+- **Remaining external items:** Multi-device instrumented test coverage (Keystore TEE/StrongBox, `BiometricPrompt`, `FLAG_SECURE`, live two-account Drive sync), explicit online pin of `androidx.exifinterface:exifinterface`, Google Cloud OAuth consent screen transition from Testing to Production, verified browser passkey allowlist (`VERIFIED_BROWSERS` currently empty), and an independent third-party security audit.

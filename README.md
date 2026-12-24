@@ -41,7 +41,7 @@ Get the latest signed production Android APK from **[GitHub Releases (`v1.0.0`)]
    ```
 
 > **Important Warnings Before Installing or Upgrading:**
-> - **Upgrading from signed `v0.2.0` → `v1.0.0`:** Both APKs share the exact same release certificate (`44:F8:DB:39:...`), so `v1.0.0` upgrades in place (`versionCode 1 → 2`) while preserving encrypted data. **Always create a fresh encrypted `.vaultx` backup first.**
+> - **Upgrading from signed `v0.2.0` → `v1.0.0`:** Both APKs share the exact same release certificate (`44:F8:DB:39:5A:C2:92:7D:50:81:E2:F8:D3:9F:A7:50:F0:C1:42:6E:33:AB:43:2A:A1:C4:B2:39:0B:FB:84:E1`), so `v1.0.0` upgrades in place (`versionCode 1 → 2`) while preserving encrypted data. **Always create a fresh encrypted `.vaultx` backup first.**
 > - **Debug → Release upgrade:** If you previously installed a debug-signed build, Android will refuse to install over it because signing certificates differ. **Create an encrypted local `.vaultx` backup first** before removing a debug build.
 > - **Security notice:** VAULTX has passed automated unit tests and internal security audits, **not** an independent third-party security audit. Do **not** store CVV, ATM PIN, UPI PIN, banking OTP secrets, or internet banking passwords.
 > - **Google Drive OAuth status:** While Google Cloud's OAuth consent screen remains in **Testing**, only listed test users can authorize Google Drive sync. **Local encrypted `.vaultx` backup and restore works offline for everyone immediately.**
@@ -57,7 +57,7 @@ Get the latest signed production Android APK from **[GitHub Releases (`v1.0.0`)]
 - **On-device offline OCR** (bundled Google ML Kit Latin model) to suggest categories, front/back pairs, and flag duplicate SHA-256 imports — always requiring user confirmation.
 - Instant global search with aliases (`Aadhar`/`Aadhaar`, `DL`, `PAN`, `RC`), category & date filters, recent searches, Grid/List toggle, Favorites, and Recently Opened.
 - Front/back pairing, pinch-to-zoom & double-tap image viewer, native `PdfRenderer` PDF preview, and scoped `FileProvider` sharing (`content://` URIs backed by `cacheDir/shared/`).
-- Optional **Privacy Mode** per-file streaming encryption (`AES256_GCM_HKDF_4KB` via Tink + Android Keystore).
+- Default-ON **Privacy Mode** per-file streaming encryption (`AES256_GCM_HKDF_4KB` via Tink + Android Keystore; toggleable in Settings).
 
 ### Encrypted Card Wallet
 - Vertical animated card carousel and spring-assisted 3D front/back card flip with subtle reflective sheen.
@@ -155,7 +155,7 @@ passkey-tester/      # Standalone companion app (com.vaultx.passkeytester) for l
 - **Not independently audited:** VAULTX has undergone automated unit tests and internal source-level security checks, **not** an independent third-party penetration test or formal cryptographic audit.
 - **Verified protections:**
   - `passwords.vaultx` encrypts all passwords, TOTP secrets, Wi-Fi credentials, secure notes, wallet cards, and passkey metadata with AES-256-GCM and a PBKDF2-HMAC-SHA256-wrapped 256-bit random key.
-  - Android Keystore protects PIN metadata (`vaultx_pin_meta_aes_v1`, AAD-bound `pin_blob_version = 2`), biometric vault wrapping (`vaultx_pw_bio_vk_v2`, invalidated safely on enrollment change), `enc:v2:` contextual-AAD metadata & Drive preferences, optional document streaming encryption (`vaultx_documents_master`), and device-bound passkey EC P-256 private keys (`vaultx_pk_*`). Runtime Keystore tier (`StrongBox` / `TEE` / `Software`) is inspected via `KeystoreSecurityInspector`.
+  - Android Keystore protects PIN metadata (`vaultx_pin_meta_aes_v1`, AAD-bound `pin_blob_version = 2`), biometric vault wrapping (`vaultx_pw_bio_vk_v2`, invalidated safely on enrollment change), `enc:v2:` contextual-AAD metadata & Drive preferences, default-ON document streaming encryption (`vaultx_documents_master`), and device-bound passkey EC P-256 private keys (`vaultx_pk_*`). Runtime Keystore tier (`StrongBox` / `TEE` / `Software`) is inspected via `KeystoreSecurityInspector`.
   - `android:allowBackup="false"` with all domains excluded in `backup_rules.xml` and `data_extraction_rules.xml`, plus explicit `network_security_config.xml` (`cleartextTrafficPermitted="false"`, system trust anchors only).
   - No `Log.*`, `println`, `WebView`, or `file://` URI exposure in `app/src/main/java/`.
   - `GoogleDriveClient` validates Drive IDs and filenames, escapes queries, paginates via `nextPageToken`, retries idempotent requests only with capped backoff, enforces HTTPS, disables redirects, and caps download size (`128 MiB`).
@@ -178,7 +178,7 @@ passkey-tester/      # Standalone companion app (com.vaultx.passkeytester) for l
 ### Build & Run Tests
 ```bash
 # Clone the repository
-git clone <your-repo-url>
+git clone https://github.com/Kamal-628/VAULTX.git
 cd VAULTX
 
 # Run all unit tests and build the debug APK
@@ -203,7 +203,7 @@ adb shell am start -n com.vaultx.passkeytester/.MainActivity
 ## Roadmap
 
 - [ ] Configure verified privileged browser allowlist for web-origin passkeys (Chrome, Firefox, etc.)
-- [ ] Optional SQLCipher / encrypted Room metadata storage for document titles, notes, and search history
+- [ ] Optional full-database SQLCipher encryption (for remaining structural columns: `category`, `sha256`, timestamps, flags)
 - [x] Release signing for GitHub APK releases (`v2 + v3`, `v1 = false`)
 - [ ] Google OAuth consent screen Production verification (and optional Play Store release)
 - [ ] Background WorkManager scheduling for opt-in automatic encrypted backups
