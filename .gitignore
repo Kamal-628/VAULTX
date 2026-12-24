@@ -21,6 +21,8 @@ local.properties
 .DS_Store
 
 # Signing keys, tokens, & private credentials (NEVER commit)
+.env
+.env.*
 *.jks
 *.keystore
 *.p12
