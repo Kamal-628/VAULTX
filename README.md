@@ -10,6 +10,39 @@ VAULTX is an offline-first Android personal document organizer, reference card w
 
 ---
 
+## Download VAULTX
+
+Get the latest signed production Android APK from **[GitHub Releases](https://github.com/Kamal-628/VAULTX/releases/tag/v0.2.0)**:
+
+- **Direct APK Download:** **[VAULTX-v0.2.0.apk](https://github.com/Kamal-628/VAULTX/releases/download/v0.2.0/VAULTX-v0.2.0.apk)**
+- **SHA-256 Checksum File:** [VAULTX-v0.2.0.apk.sha256](https://github.com/Kamal-628/VAULTX/releases/download/v0.2.0/VAULTX-v0.2.0.apk.sha256)
+- **Version:** `v0.2.0` (`versionCode = 1`)
+- **APK Size:** `44.47 MiB` (`46,626,771` bytes)
+- **Supported Android Version:** Android 8.0+ (`minSdk 26`, `targetSdk 35`); **Android 14+ (API 34+)** required for system passkeys
+- **APK SHA-256 Checksum:** `bd07c039d1cf0fd1dbc80bae99efd84aecd1213da0db4afdaab3b2641ce03da7`
+- **Signing Cert SHA-256:** `44:F8:DB:39:5A:C2:92:7D:50:81:E2:F8:D3:9F:A7:50:F0:C1:42:6E:33:AB:43:2A:A1:C4:B2:39:0B:FB:84:E1`
+- **Source Code & License:** [github.com/Kamal-628/VAULTX](https://github.com/Kamal-628/VAULTX) — [MIT License](LICENSE) & [Third-Party Notices](THIRD_PARTY_NOTICES.md)
+
+### Installation Instructions
+1. Download `VAULTX-v0.2.0.apk` and `VAULTX-v0.2.0.apk.sha256` from the release page.
+2. *(Recommended)* Verify the download checksum:
+   ```bash
+   sha256sum -c VAULTX-v0.2.0.apk.sha256
+   ```
+   Expected hash: `bd07c039d1cf0fd1dbc80bae99efd84aecd1213da0db4afdaab3b2641ce03da7`
+3. Open `VAULTX-v0.2.0.apk` on your Android phone (allow **Install unknown apps** for your browser/file manager if prompted), or install via ADB:
+   ```bash
+   adb install -r VAULTX-v0.2.0.apk
+   ```
+
+> **Important Warnings Before Installing:**
+> - **Debug → Release upgrade:** If you previously installed a debug-signed build, Android will refuse to install over it because signing certificates differ. **Create an encrypted local `.vaultx` backup first** before removing a debug build.
+> - **Security notice:** VAULTX has passed automated unit tests and internal audits, **not** an independent third-party security audit. Do **not** store CVV, ATM PIN, UPI PIN, banking OTP secrets, or internet banking passwords.
+> - **Google Drive OAuth status:** While Google Cloud's OAuth consent screen remains in **Testing**, only listed test users can authorize Google Drive sync. **Local encrypted `.vaultx` backup and restore works offline for everyone immediately.**
+> - **Passkeys:** Device-bound (`AndroidKeyStore`) and native-app only — private keys are **not** backed up to Google Drive, and browser web-origin passkeys are currently disabled.
+
+---
+
 ## Features
 
 ### Personal Document Organizer
@@ -81,7 +114,7 @@ VAULTX is an offline-first Android personal document organizer, reference card w
 
 **Latest local verification results:**
 - **Unit tests:** `77 / 77` passed (`0` failures, `0` errors, `0` skipped) across 14 suites.
-- **Android Lint:** `0` errors, `31` non-blocking warnings (dependency update notices, `ModifierParameter` style, custom legacy launcher icons, `targetSdk 35`, `ExifInterface`, and `CredentialDependency` client-library notice).
+- **Android Lint:** `0` errors, `28` warnings, `1` informational (`29` total — dependency update notices, `ModifierParameter` style, custom legacy launcher icons, `targetSdk 35`, `ExifInterface`, and `CredentialDependency` client-library notice).
 - **Debug APK:** Built cleanly (`app/build/outputs/apk/debug/app-debug.apk`, `com.vaultx.app`).
 - **Note:** Automated JVM unit tests do **not** replace instrumented on-device testing of Android Keystore TEE/StrongBox, `BiometricPrompt`, live two-account Google Drive sync, or third-party app passkey flows.
 
@@ -155,7 +188,7 @@ adb shell am start -n com.vaultx.passkeytester/.MainActivity
 ```
 
 ### Google Drive OAuth Configuration Note
-`app/build.gradle.kts` contains only public Android OAuth client identifiers (`DRIVE_OAUTH_PROJECT_ID` and `DRIVE_OAUTH_CLIENT_ID`) — **no client secret, refresh token, or developer account credentials**. To use your own Google Cloud project, register an Android OAuth client for package `com.vaultx.app` with your signing certificate's SHA-1 and enable the Google Drive API with scope `https://www.googleapis.com/auth/drive.file`.
+`app/build.gradle.kts` embeds only the public GCP project ID (`DRIVE_OAUTH_PROJECT_ID`) — **no client secret, refresh token, or developer account credentials**, and the debug Android OAuth client ID is stripped from release builds. Google Play Services `AuthorizationClient` automatically selects the matching Android OAuth client using package `com.vaultx.app` and the installed APK's signing certificate SHA-1. To use your own Google Cloud project, register Android OAuth clients for package `com.vaultx.app` with your debug and/or release signing certificate SHA-1s and enable the Google Drive API with scope `https://www.googleapis.com/auth/drive.file`.
 
 ---
 

@@ -997,10 +997,16 @@ fun BackupDialog(
             containerColor = colors.surface,
             title = { Text("Google OAuth Configuration", color = colors.textPrimary) },
             text = {
+                val clientLine = if (BuildConfig.DEBUG && BuildConfig.DRIVE_OAUTH_CLIENT_ID.isNotBlank()) {
+                    "Android Client (Debug): ${BuildConfig.DRIVE_OAUTH_CLIENT_ID}\n"
+                } else {
+                    "Android Client: Resolved automatically by Google Play Services using package ${BuildConfig.APPLICATION_ID} and this APK's signing certificate SHA-1.\n"
+                }
                 Text(
                     "Project ID: ${BuildConfig.DRIVE_OAUTH_PROJECT_ID}\n" +
-                        "Android Client ID: ${BuildConfig.DRIVE_OAUTH_CLIENT_ID}\n" +
+                        clientLine +
                         "Scope: ${GoogleDriveClient.DRIVE_FILE_SCOPE}\n\n" +
+                        "Both debug and production Android OAuth clients are supported in Google Cloud Console without embedding a Web client secret. Selection happens automatically via package name + SHA-1.\n\n" +
                         "Multi-user rule: While the OAuth consent screen is in Testing mode, only Google accounts added under Test Users in Google Cloud Console can authorize. Public distribution requires publishing to Production and passing Google verification for `drive.file`.\n\n" +
                         "No client secret or shared account credentials are stored in VAULTX.",
                     style = MaterialTheme.typography.bodyMedium,

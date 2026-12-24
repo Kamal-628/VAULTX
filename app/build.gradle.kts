@@ -37,9 +37,9 @@ android {
         versionCode = 1
         versionName = "0.2.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-        // Public Android OAuth client identifiers (no client secret, no developer account credentials)
+        // Public GCP project ID only (no client secret, no developer account credentials).
+        // Android OAuth clients are matched automatically by Google Play Services using package name + signing SHA-1.
         buildConfigField("String", "DRIVE_OAUTH_PROJECT_ID", "\"glowing-patrol-483210-q6\"")
-        buildConfigField("String", "DRIVE_OAUTH_CLIENT_ID", "\"187816466098-173tjk28mua2sqrapivjtoil27s9dt92.apps.googleusercontent.com\"")
     }
 
     buildFeatures {
@@ -57,7 +57,13 @@ android {
         }
     }
     buildTypes {
+        debug {
+            // Optional informational display only; AuthorizationClient matches package name + debug SHA-1 automatically.
+            buildConfigField("String", "DRIVE_OAUTH_CLIENT_ID", "\"187816466098-173tjk28mua2sqrapivjtoil27s9dt92.apps.googleusercontent.com\"")
+        }
         release {
+            // Do not embed the debug Android OAuth client ID in release builds.
+            buildConfigField("String", "DRIVE_OAUTH_CLIENT_ID", "\"\"")
             isMinifyEnabled = true
             isShrinkResources = true
             if (hasReleaseSigning) {
