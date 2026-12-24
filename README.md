@@ -196,7 +196,7 @@ adb shell am start -n com.vaultx.passkeytester/.MainActivity
 ```
 
 ### Google Drive OAuth Configuration Note
-`app/build.gradle.kts` embeds only the public GCP project ID (`DRIVE_OAUTH_PROJECT_ID`) — **no client secret, refresh token, or developer account credentials**, and the debug Android OAuth client ID is stripped from release builds. Google Play Services `AuthorizationClient` automatically selects the matching Android OAuth client using package `com.vaultx.app` and the installed APK's signing certificate SHA-1. To use your own Google Cloud project, register Android OAuth clients for package `com.vaultx.app` with your debug and/or release signing certificate SHA-1s and enable the Google Drive API with scope `https://www.googleapis.com/auth/drive.file`.
+`app/build.gradle.kts` embeds **no GCP project ID, no OAuth client ID, no client secret, no refresh token, and no developer account credentials**. Google Play Services `AuthorizationClient` automatically selects the matching Android OAuth client using package `com.vaultx.app` and the installed APK's signing certificate SHA-1. To use your own Google Cloud project, register Android OAuth clients for package `com.vaultx.app` with your debug and/or release signing certificate SHA-1s and enable the Google Drive API with scope `https://www.googleapis.com/auth/drive.file`.
 
 ---
 
