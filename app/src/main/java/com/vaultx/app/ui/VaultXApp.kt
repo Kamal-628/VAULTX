@@ -69,6 +69,7 @@ import com.vaultx.app.data.DocumentCategories
 import com.vaultx.app.passwords.PasswordsScreen
 import com.vaultx.app.security.SecureClipboard
 import com.vaultx.app.wallet.WalletScreen
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import javax.crypto.Cipher
 
@@ -460,9 +461,55 @@ fun VaultXApp(
                                         }
                                     },
                                     onUnlockVault = { tab = 2 },
-                                    onSaveCard = { card -> scope.launch { pwRepo.saveCard(card); vm.showMessage("Card saved encrypted", false) } },
-                                    onDeleteCard = { id -> scope.launch { pwRepo.deleteCard(id); vm.showMessage("Card removed", false) } },
-                                    onToggleFavorite = { id -> scope.launch { pwRepo.toggleCardFavorite(id) } },
+                                    onSaveCard = { card, onDone ->
+                                        scope.launch {
+                                            try {
+                                                pwRepo.saveCard(card)
+                                                onDone(true)
+                                                vm.showMessage("Card saved encrypted", false)
+                                            } catch (e: CancellationException) {
+                                                throw e
+                                            } catch (e: Exception) {
+                                                onDone(false)
+                                                vm.showMessage(
+                                                    e.message?.takeIf { it.isNotBlank() }?.let { "Could not save card: $it" }
+                                                        ?: "Could not save card. Please try again.",
+                                                    isError = true
+                                                )
+                                            }
+                                        }
+                                    },
+                                    onDeleteCard = { id ->
+                                        scope.launch {
+                                            try {
+                                                pwRepo.deleteCard(id)
+                                                vm.showMessage("Card removed", false)
+                                            } catch (e: CancellationException) {
+                                                throw e
+                                            } catch (e: Exception) {
+                                                vm.showMessage(
+                                                    e.message?.takeIf { it.isNotBlank() }?.let { "Could not remove card: $it" }
+                                                        ?: "Could not remove card. Please try again.",
+                                                    isError = true
+                                                )
+                                            }
+                                        }
+                                    },
+                                    onToggleFavorite = { id ->
+                                        scope.launch {
+                                            try {
+                                                pwRepo.toggleCardFavorite(id)
+                                            } catch (e: CancellationException) {
+                                                throw e
+                                            } catch (e: Exception) {
+                                                vm.showMessage(
+                                                    e.message?.takeIf { it.isNotBlank() }?.let { "Could not update card: $it" }
+                                                        ?: "Could not update card. Please try again.",
+                                                    isError = true
+                                                )
+                                            }
+                                        }
+                                    },
                                     onCopied = { msg -> vm.showMessage(msg, false) },
                                     flagSecureEnabled = state.settings.flagSecureEnabled
                                 )
@@ -534,7 +581,10 @@ fun VaultXApp(
                                         )
                                     },
                                     onBeforeExternalIntent = { suppressLock = true },
-                                    onShowMessage = { msg, err -> vm.showMessage(msg, err) }
+                                    onShowMessage = { msg, err -> vm.showMessage(msg, err) },
+                                    onVaultUnlocked = {
+                                        authSession.markAuthenticated(com.vaultx.app.security.AuthMethod.MASTER_PASSWORD)
+                                    }
                                 )
                             }
                         }

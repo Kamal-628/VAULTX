@@ -166,6 +166,7 @@ fun PasswordsScreen(
     },
     onBeforeExternalIntent: () -> Unit,
     onShowMessage: (String, Boolean) -> Unit,
+    onVaultUnlocked: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -179,12 +180,17 @@ fun PasswordsScreen(
             onCreate = { pw, onErr ->
                 scope.launch {
                     runCatching { repo.createVault(pw.toCharArray()) }
+                        .onSuccess { onVaultUnlocked() }
                         .onFailure { onErr(it.message ?: "Unable to create vault.") }
                 }
             },
             onUnlock = { pw, onErr ->
                 scope.launch {
-                    if (!repo.unlock(pw.toCharArray())) onErr("Incorrect master password.")
+                    if (repo.unlock(pw.toCharArray())) {
+                        onVaultUnlocked()
+                    } else {
+                        onErr("Incorrect master password.")
+                    }
                 }
             },
             onBiometricUnlock = {
@@ -776,11 +782,21 @@ fun PasswordsScreen(
             onDismiss = { creatingEntry = false; editingEntry = null; prefilledPassword = null },
             onSave = { entry ->
                 scope.launch {
-                    repo.saveEntry(entry)
-                    creatingEntry = false
-                    editingEntry = null
-                    prefilledPassword = null
-                    onShowMessage("Saved encrypted", false)
+                    try {
+                        repo.saveEntry(entry)
+                        creatingEntry = false
+                        editingEntry = null
+                        prefilledPassword = null
+                        onShowMessage("Saved encrypted", false)
+                    } catch (e: kotlinx.coroutines.CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        onShowMessage(
+                            e.message?.takeIf { it.isNotBlank() }?.let { "Could not save entry: $it" }
+                                ?: "Could not save entry. Please try again.",
+                            true
+                        )
+                    }
                 }
             }
         )
@@ -804,7 +820,22 @@ fun PasswordsScreen(
         AuthenticatorDialog(
             entries = payload.entries,
             flagSecureEnabled = flagSecureEnabled,
-            onAddTotp = { e -> scope.launch { repo.saveEntry(e); onShowMessage("Code added", false) } },
+            onAddTotp = { e ->
+                scope.launch {
+                    try {
+                        repo.saveEntry(e)
+                        onShowMessage("Code added", false)
+                    } catch (ex: kotlinx.coroutines.CancellationException) {
+                        throw ex
+                    } catch (ex: Exception) {
+                        onShowMessage(
+                            ex.message?.takeIf { it.isNotBlank() }?.let { "Could not save code: $it" }
+                                ?: "Could not save code. Please try again.",
+                            true
+                        )
+                    }
+                }
+            },
             onCopied = { onShowMessage(it, false) },
             onDismiss = { showAuthenticator = false }
         )

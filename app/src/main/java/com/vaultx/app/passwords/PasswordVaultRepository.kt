@@ -63,12 +63,14 @@ class PasswordVaultRepository(
 ) {
     private val prefs = context.applicationContext.getSharedPreferences("vaultx_pw_meta", Context.MODE_PRIVATE)
     private val lock = Mutex()
+    private val stateLock = Any()
     private val unlockThrottleLock = Any()
     private var failedUnlockAttempts = 0
     private var unlockLockoutUntilMonoMs = 0L
 
     private var activeKey: ByteArray? = null
     private var activeHeader: PortableCrypto.EnvelopeHeader? = null
+    private var sessionGeneration: Long = 0L
 
     private val _unlocked = MutableStateFlow(false)
     val unlocked = _unlocked.asStateFlow()
@@ -106,12 +108,15 @@ class PasswordVaultRepository(
                 )
                 jsonBytes.fill(0)
                 AtomicFileWriter.writeBytes(storeFile, encodeEnvelope(envelope).toByteArray(Charsets.UTF_8))
-                activeKey?.fill(0)
-                activeKey = vaultKey
-                activeHeader = envelope.header
-                _hasVault.value = true
-                _payload.value = empty
-                _unlocked.value = true
+                synchronized(stateLock) {
+                    sessionGeneration += 1L
+                    activeKey?.fill(0)
+                    activeKey = vaultKey
+                    activeHeader = envelope.header
+                    _hasVault.value = true
+                    _payload.value = empty
+                    _unlocked.value = true
+                }
             } finally {
                 masterPassword.fill('\u0000')
             }
@@ -160,11 +165,14 @@ class PasswordVaultRepository(
                 val plain = PortableCrypto.decryptPayload(envelope, vk, DATA_AAD)
                 val parsed = purgeExpiredTrash(deserializePayload(String(plain, Charsets.UTF_8)))
                 plain.fill(0)
-                activeKey?.fill(0)
-                activeKey = vk
-                activeHeader = envelope.header
-                _payload.value = parsed
-                _unlocked.value = true
+                synchronized(stateLock) {
+                    sessionGeneration += 1L
+                    activeKey?.fill(0)
+                    activeKey = vk
+                    activeHeader = envelope.header
+                    _payload.value = parsed
+                    _unlocked.value = true
+                }
                 resetUnlockFailures()
                 true
             } finally {
@@ -175,7 +183,7 @@ class PasswordVaultRepository(
 
     /** Creates an ENCRYPT cipher bound to BIOMETRIC_STRONG for enrolling vault biometric unlock. */
     fun prepareBiometricEnableCipher(): Cipher? {
-        if (activeKey == null) return null
+        if (!synchronized(stateLock) { activeKey != null }) return null
         return runCatching { bioCrypto.createEncryptCipher() }.getOrElse { err ->
             if (bioCrypto.isKeyInvalidatedError(err)) {
                 bioCrypto.deleteKey()
@@ -186,17 +194,21 @@ class PasswordVaultRepository(
 
     /** Wraps the unlocked 32-byte vault key using the freshly biometric-authenticated [cipher]. */
     fun finalizeBiometricEnable(cipher: Cipher): Boolean {
-        val vk = activeKey ?: return false
-        return runCatching {
-            val ct = cipher.doFinal(vk)
-            prefs.edit {
-                remove(KEY_BIO_IV)
-                remove(KEY_BIO_CT)
-                putString(KEY_BIO_V2_IV, Base64.encodeToString(cipher.iv, Base64.NO_WRAP))
-                putString(KEY_BIO_V2_CT, Base64.encodeToString(ct, Base64.NO_WRAP))
-            }
-            true
-        }.getOrDefault(false)
+        val vk = synchronized(stateLock) { activeKey?.copyOf() } ?: return false
+        return try {
+            runCatching {
+                val ct = cipher.doFinal(vk)
+                prefs.edit {
+                    remove(KEY_BIO_IV)
+                    remove(KEY_BIO_CT)
+                    putString(KEY_BIO_V2_IV, Base64.encodeToString(cipher.iv, Base64.NO_WRAP))
+                    putString(KEY_BIO_V2_CT, Base64.encodeToString(ct, Base64.NO_WRAP))
+                }
+                true
+            }.getOrDefault(false)
+        } finally {
+            vk.fill(0)
+        }
     }
 
     /**
@@ -246,11 +258,14 @@ class PasswordVaultRepository(
                 val plain = PortableCrypto.decryptPayload(envelope, vk, DATA_AAD)
                 val parsed = purgeExpiredTrash(deserializePayload(String(plain, Charsets.UTF_8)))
                 plain.fill(0)
-                activeKey?.fill(0)
-                activeKey = vk
-                activeHeader = envelope.header
-                _payload.value = parsed
-                _unlocked.value = true
+                synchronized(stateLock) {
+                    sessionGeneration += 1L
+                    activeKey?.fill(0)
+                    activeKey = vk
+                    activeHeader = envelope.header
+                    _payload.value = parsed
+                    _unlocked.value = true
+                }
                 true
             }.getOrDefault(false)
         }
@@ -274,8 +289,10 @@ class PasswordVaultRepository(
                     AtomicFileWriter.writeBytes(storeFile, updatedRaw.toByteArray(Charsets.UTF_8))
                     // Preserve locked vs unlocked state: only update in-memory session when already unlocked.
                     // Vault key stays identical so enrolled biometric wrappers remain valid.
-                    if (_unlocked.value && activeKey != null) {
-                        activeHeader = updatedHeader
+                    synchronized(stateLock) {
+                        if (_unlocked.value && activeKey != null) {
+                            activeHeader = updatedHeader
+                        }
                     }
                     true
                 } finally {
@@ -286,11 +303,14 @@ class PasswordVaultRepository(
         }
 
     fun lock() {
-        activeKey?.fill(0)
-        activeKey = null
-        activeHeader = null
-        _payload.value = PasswordVaultPayload()
-        _unlocked.value = false
+        synchronized(stateLock) {
+            sessionGeneration += 1L
+            activeKey?.fill(0)
+            activeKey = null
+            activeHeader = null
+            _payload.value = PasswordVaultPayload()
+            _unlocked.value = false
+        }
     }
 
     suspend fun saveEntry(entry: VaultEntry) = mutate { current ->
@@ -469,17 +489,49 @@ class PasswordVaultRepository(
     private suspend fun mutate(transform: (PasswordVaultPayload) -> PasswordVaultPayload) =
         withContext(Dispatchers.Default) {
             lock.withLock {
-                val vk = activeKey ?: error("Password vault is locked.")
-                val header = activeHeader ?: error("Password vault header missing.")
-                val next = transform(_payload.value)
-                val plain = serializePayload(next).toByteArray(Charsets.UTF_8)
-                val updated = PortableCrypto.updatePayloadOnly(header, plain, vk, DATA_AAD)
-                plain.fill(0)
+                val snapshot = synchronized(stateLock) {
+                    val keyCopy = activeKey?.copyOf() ?: error("Password vault is locked.")
+                    val hdr = activeHeader ?: run {
+                        keyCopy.fill(0)
+                        error("Password vault header missing.")
+                    }
+                    MutateSnapshot(sessionGeneration, keyCopy, hdr, _payload.value)
+                }
+                val plain: ByteArray
+                val updated: PortableCrypto.Envelope
+                val next: PasswordVaultPayload
+                try {
+                    next = transform(snapshot.payload)
+                    plain = serializePayload(next).toByteArray(Charsets.UTF_8)
+                    try {
+                        updated = PortableCrypto.updatePayloadOnly(snapshot.header, plain, snapshot.keyCopy, DATA_AAD)
+                    } finally {
+                        plain.fill(0)
+                    }
+                } finally {
+                    snapshot.keyCopy.fill(0)
+                }
+                synchronized(stateLock) {
+                    if (sessionGeneration != snapshot.generation) {
+                        error("Password vault is locked.")
+                    }
+                }
                 AtomicFileWriter.writeBytes(storeFile, encodeEnvelope(updated).toByteArray(Charsets.UTF_8))
-                activeHeader = updated.header
-                _payload.value = next
+                synchronized(stateLock) {
+                    if (sessionGeneration == snapshot.generation) {
+                        activeHeader = updated.header
+                        _payload.value = next
+                    }
+                }
             }
         }
+
+    private class MutateSnapshot(
+        val generation: Long,
+        val keyCopy: ByteArray,
+        val header: PortableCrypto.EnvelopeHeader,
+        val payload: PasswordVaultPayload
+    )
 
     private fun purgeExpiredTrash(payload: PasswordVaultPayload): PasswordVaultPayload {
         val cutoff = System.currentTimeMillis() - TimeUnit.DAYS.toMillis(30)

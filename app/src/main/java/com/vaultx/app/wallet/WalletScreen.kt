@@ -57,6 +57,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -105,7 +106,7 @@ fun WalletScreen(
     requireAuthForSensitive: Boolean = false,
     onAuthenticateSensitive: (reason: String, onSuccess: () -> Unit) -> Unit = { _, ok -> ok() },
     onUnlockVault: () -> Unit,
-    onSaveCard: (WalletBankCard) -> Unit,
+    onSaveCard: (WalletBankCard, onDone: (Boolean) -> Unit) -> Unit,
     onDeleteCard: (String) -> Unit,
     onToggleFavorite: (String) -> Unit,
     onCopied: (String) -> Unit,
@@ -115,6 +116,14 @@ fun WalletScreen(
     var editingCard by remember { mutableStateOf<WalletBankCard?>(null) }
     var creatingCard by remember { mutableStateOf(false) }
     var selectedCard by remember { mutableStateOf<WalletBankCard?>(null) }
+
+    LaunchedEffect(vaultUnlocked) {
+        if (!vaultUnlocked) {
+            editingCard = null
+            creatingCard = false
+            selectedCard = null
+        }
+    }
 
     Column(modifier = modifier.fillMaxSize()) {
         Row(
@@ -253,7 +262,8 @@ fun WalletScreen(
         }
     }
 
-    selectedCard?.let { card ->
+    if (vaultUnlocked) {
+        selectedCard?.let { card ->
         val latest = cards.find { it.id == card.id } ?: card
         val context = LocalContext.current
         var flipped by rememberSaveable(latest.id) { mutableStateOf(false) }
@@ -342,19 +352,24 @@ fun WalletScreen(
                 }
             }
         }
-    }
+        }
 
-    if (creatingCard || editingCard != null) {
-        WalletCardEditorDialog(
-            initial = editingCard,
-            flagSecureEnabled = flagSecureEnabled,
-            onDismiss = { creatingCard = false; editingCard = null },
-            onSave = { card ->
-                onSaveCard(card)
-                creatingCard = false
-                editingCard = null
-            }
-        )
+        if (creatingCard || editingCard != null) {
+            WalletCardEditorDialog(
+                initial = editingCard,
+                flagSecureEnabled = flagSecureEnabled,
+                onDismiss = { creatingCard = false; editingCard = null },
+                onSave = { card, onDone ->
+                    onSaveCard(card) { ok ->
+                        onDone(ok)
+                        if (ok) {
+                            creatingCard = false
+                            editingCard = null
+                        }
+                    }
+                }
+            )
+        }
     }
 }
 
@@ -364,7 +379,7 @@ private fun WalletCardEditorDialog(
     initial: WalletBankCard?,
     flagSecureEnabled: Boolean = true,
     onDismiss: () -> Unit,
-    onSave: (WalletBankCard) -> Unit
+    onSave: (WalletBankCard, onDone: (Boolean) -> Unit) -> Unit
 ) {
     val colors = VXColors
     var title by remember { mutableStateOf(initial?.title.orEmpty()) }
@@ -376,10 +391,11 @@ private fun WalletCardEditorDialog(
     var network by remember { mutableStateOf(initial?.network ?: "RuPay") }
     var notes by remember { mutableStateOf(initial?.notes.orEmpty()) }
     var colorIndex by remember { mutableIntStateOf(initial?.colorIndex ?: 0) }
+    var saving by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
 
     GlassDialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = { if (!saving) onDismiss() },
         flagSecureEnabled = flagSecureEnabled,
         fullScreen = false
     ) {
@@ -515,16 +531,20 @@ private fun WalletCardEditorDialog(
                 GlassButton(
                     text = "Cancel",
                     primary = false,
+                    enabled = !saving,
                     onClick = onDismiss,
                     modifier = Modifier.weight(1f)
                 )
                 GlassButton(
-                    text = "Save",
+                    text = if (saving) "Saving…" else "Save",
+                    enabled = !saving,
                     onClick = {
                         val err = WalletCardValidation.validate(title, bank, holder, number, expiry)
                         if (err != null) {
                             error = err
                         } else {
+                            saving = true
+                            error = null
                             onSave(
                                 (initial ?: WalletBankCard(title = title.trim(), bank = bank.trim(), holder = holder.trim())).copy(
                                     title = title.trim(),
@@ -536,7 +556,10 @@ private fun WalletCardEditorDialog(
                                     notes = notes.trim(),
                                     colorIndex = colorIndex
                                 )
-                            )
+                            ) { ok ->
+                                saving = false
+                                if (!ok) error = "Could not save card. Please try again."
+                            }
                         }
                     },
                     modifier = Modifier.weight(1f)

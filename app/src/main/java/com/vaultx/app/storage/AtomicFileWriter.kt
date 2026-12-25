@@ -3,6 +3,7 @@ package com.vaultx.app.storage
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
+import java.io.SyncFailedException
 import java.nio.channels.FileChannel
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
@@ -69,7 +70,7 @@ object AtomicFileWriter {
         FileOutputStream(dest).use { fos ->
             fos.write(bytes)
             fos.flush()
-            fos.fd.sync()
+            syncBestEffort { fos.fd.sync() }
         }
     }
 
@@ -78,8 +79,17 @@ object AtomicFileWriter {
             FileOutputStream(dest).use { fos ->
                 fis.copyTo(fos)
                 fos.flush()
-                fos.fd.sync()
+                syncBestEffort { fos.fd.sync() }
             }
+        }
+    }
+
+    internal fun syncBestEffort(sync: () -> Unit) {
+        try {
+            sync()
+        } catch (_: SyncFailedException) {
+            // Some Android filesystems (e.g., F2FS/emulated storage) intermittently reject fsync.
+            // Data is already flushed to the sibling temp file and swapped atomically with .bak intact.
         }
     }
 
