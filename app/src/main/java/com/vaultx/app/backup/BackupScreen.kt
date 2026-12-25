@@ -1019,7 +1019,7 @@ fun BackupDialog(
                     "Android Client: Resolved automatically by Google Play Services using package ${BuildConfig.APPLICATION_ID} and this APK's signing certificate SHA-1.\n"
                 }
                 Text(
-                    "Project ID: ${BuildConfig.DRIVE_OAUTH_PROJECT_ID}\n" +
+                    (if (BuildConfig.DRIVE_OAUTH_PROJECT_ID.isNotBlank()) "Project ID: ${BuildConfig.DRIVE_OAUTH_PROJECT_ID}\n" else "") +
                         clientLine +
                         "Scope: ${GoogleDriveClient.DRIVE_FILE_SCOPE}\n\n" +
                         "Both debug and production Android OAuth clients are supported in Google Cloud Console without embedding a Web client secret. Selection happens automatically via package name + SHA-1.\n\n" +
