@@ -149,7 +149,8 @@ fun BackupDialog(
                     newVaultPassphrase = newVaultPass,
                     docRepo = docRepo,
                     pwRepo = pwRepo,
-                    encryptFiles = encryptRestoredFiles
+                    encryptFiles = encryptRestoredFiles,
+                    currentLockTimeoutSeconds = currentPreferences?.lockTimeoutSeconds
                 )
                 summary.restoredPreferences?.let { onApplyRestoredPreferences(it) }
                 lastRestoreReport = summary

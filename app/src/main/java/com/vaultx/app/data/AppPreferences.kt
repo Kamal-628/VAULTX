@@ -59,6 +59,14 @@ object SecurityTimeout {
         val elapsedMs = (nowMs - backgroundedAtMs).coerceAtLeast(0L)
         return elapsedMs >= timeoutSeconds * 1000L
     }
+
+    /**
+     * Merges a restored `lockTimeoutSeconds` value safely by keeping the stricter (shorter)
+     * non-negative timeout (`0` = lock immediately). Prevents an older backup from silently
+     * weakening a tighter auto-lock policy already configured on this device.
+     */
+    fun mergeRestoredTimeoutSeconds(currentSeconds: Int, restoredSeconds: Int): Int =
+        minOf(currentSeconds.coerceAtLeast(0), restoredSeconds.coerceAtLeast(0))
 }
 
 class AppPreferences(context: Context) {

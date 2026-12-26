@@ -857,7 +857,12 @@ fun VaultXApp(
                     vm.setThemeMode(com.vaultx.app.data.ThemeMode.fromName(bp.themeMode))
                     vm.setPreferGridView(bp.preferGridView)
                     vm.setOcrEnabled(bp.ocrEnabled)
-                    vm.setLockTimeoutSeconds(bp.lockTimeoutSeconds)
+                    // Never allow a restored backup to silently lengthen/weaken auto-lock timeout.
+                    val mergedTimeout = com.vaultx.app.data.SecurityTimeout.mergeRestoredTimeoutSeconds(
+                        currentSeconds = state.settings.lockTimeoutSeconds,
+                        restoredSeconds = bp.lockTimeoutSeconds
+                    )
+                    vm.setLockTimeoutSeconds(mergedTimeout)
                 },
                 lastLocalBackupAtMs = state.settings.lastLocalBackupAtMs,
                 lastLocalBackupName = state.settings.lastLocalBackupName,

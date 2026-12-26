@@ -219,12 +219,16 @@ object BackupArchiveCodec {
         } ?: PasswordVaultPayload()
 
         val docsArr = obj.optJSONArray("documents") ?: JSONArray()
+        val seenDocIds = mutableSetOf<String>()
         val docs = buildList {
             for (i in 0 until docsArr.length()) {
                 val d = docsArr.getJSONObject(i)
                 val docId = d.getString("id")
                 require(SAFE_ID_REGEX.matches(docId) && !docId.contains("..")) {
                     "Invalid document identifier in backup archive."
+                }
+                require(seenDocIds.add(docId)) {
+                    "Duplicate document identifier in backup archive."
                 }
                 val category = d.getString("category")
                 require(category in DocumentCategories.ALL) {
@@ -249,12 +253,16 @@ object BackupArchiveCodec {
         val validDocIds = docs.mapTo(mutableSetOf()) { it.id }
 
         val filesArr = obj.optJSONArray("documentFiles") ?: JSONArray()
+        val seenFileIds = mutableSetOf<String>()
         val files = buildList {
             for (i in 0 until filesArr.length()) {
                 val f = filesArr.getJSONObject(i)
                 val rawId = f.getString("id")
                 require(SAFE_ID_REGEX.matches(rawId) && !rawId.contains("..")) {
                     "Invalid file identifier in backup archive."
+                }
+                require(seenFileIds.add(rawId)) {
+                    "Duplicate file identifier in backup archive."
                 }
                 val docId = f.getString("documentId")
                 require(SAFE_ID_REGEX.matches(docId) && !docId.contains("..")) {
