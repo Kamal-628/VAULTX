@@ -469,9 +469,14 @@ class DriveBackupManager(
     suspend fun refreshCloudBackups(email: String, accessToken: String): List<DriveBackupFile> =
         withContext(Dispatchers.IO) {
             val norm = normalizeEmail(email) ?: error("Invalid Google account.")
-            val folderId = ensureAccountFolderId(norm, accessToken)
-            val files = driveClient.listBackups(accessToken, folderId)
-                .filter { it.name.endsWith(".vaultx") }
+            val files = withStaleFolderRetry(
+                getOrCreateFolderId = { ensureAccountFolderId(norm, accessToken) },
+                clearCachedFolderId = { clearAccountFolderId(norm) },
+                operation = { folderId ->
+                    driveClient.listBackups(accessToken, folderId)
+                        .filter { it.name.endsWith(".vaultx") }
+                }
+            )
             saveHistory(norm, files)
             files
         }
@@ -486,8 +491,13 @@ class DriveBackupManager(
         if (prefs.getBoolean(KEY_WIFI_ONLY, true)) {
             check(isOnWifi()) { "Wi-Fi-only backup is enabled. Connect to Wi-Fi and retry." }
         }
-        val folderId = ensureAccountFolderId(norm, accessToken)
-        val uploaded = driveClient.uploadEncryptedBackup(accessToken, folderId, fileName, encryptedBytes)
+        val uploaded = withStaleFolderRetry(
+            getOrCreateFolderId = { ensureAccountFolderId(norm, accessToken) },
+            clearCachedFolderId = { clearAccountFolderId(norm) },
+            operation = { folderId ->
+                driveClient.uploadEncryptedBackup(accessToken, folderId, fileName, encryptedBytes)
+            }
+        )
         val updatedHistory = (listOf(uploaded) + readHistory(norm).filterNot { it.id == uploaded.id }).take(20)
         prefs.edit {
             putLong(acctKey(norm, "last_at"), System.currentTimeMillis())
@@ -509,6 +519,10 @@ class DriveBackupManager(
         return driveClient.ensureBackupFolder(accessToken).also {
             prefs.edit { putString(key, it) }
         }
+    }
+
+    private fun clearAccountFolderId(normEmail: String) {
+        prefs.edit { remove(acctKey(normEmail, "folder_id")) }
     }
 
     private fun readHistory(normEmail: String): List<DriveBackupFile> {
@@ -641,6 +655,24 @@ class DriveBackupManager(
                 skippedCollidingFilesCount = collidingFiles,
                 skippedCollidingStorageNamesCount = collidingStorageNames
             )
+        }
+
+        /**
+         * Retries a Drive folder operation once after clearing a stale cached folder ID on HTTP 404.
+         */
+        fun <R> withStaleFolderRetry(
+            getOrCreateFolderId: () -> String,
+            clearCachedFolderId: () -> Unit,
+            operation: (folderId: String) -> R
+        ): R {
+            val initialFolderId = getOrCreateFolderId()
+            return try {
+                operation(initialFolderId)
+            } catch (_: DriveNotFoundException) {
+                clearCachedFolderId()
+                val refreshedFolderId = getOrCreateFolderId()
+                operation(refreshedFolderId)
+            }
         }
 
         private fun formatTimeoutLabel(seconds: Int): String {

@@ -83,6 +83,9 @@ object BackupArchiveCodec {
     const val FORMAT = "VXBK"
     const val VERSION = 1
     const val MAX_ARCHIVE_BYTES = 128 * 1024 * 1024 // 128 MiB hard cap against OOM DoS
+    const val MAX_TITLE_LENGTH = 100
+    const val MAX_NOTE_LENGTH = 500
+    const val MAX_ORIGINAL_NAME_LENGTH = 180
     val KEY_AAD = "vaultx:backup:key:v1".toByteArray(Charsets.UTF_8)
     val DATA_AAD = "vaultx:backup:data:v1".toByteArray(Charsets.UTF_8)
     private val ALLOWED_MIMES = setOf("application/pdf", "image/jpeg", "image/png", "image/webp")
@@ -234,10 +237,18 @@ object BackupArchiveCodec {
                 require(category in DocumentCategories.ALL) {
                     "Unsupported document category in backup archive."
                 }
+                val title = d.getString("title")
+                require(title.length <= MAX_TITLE_LENGTH) {
+                    "Backup document title exceeds maximum allowed length."
+                }
+                val note = d.optString("note")
+                require(note.length <= MAX_NOTE_LENGTH) {
+                    "Backup document note exceeds maximum allowed length."
+                }
                 add(
                     VaultDocument(
                         id = docId,
-                        title = d.getString("title"),
+                        title = title,
                         category = category,
                         suggestedCategory = if (d.isNull("suggestedCategory")) null else d.optString("suggestedCategory"),
                         ocrStatus = d.optString("ocrStatus", "NONE"),
@@ -245,7 +256,7 @@ object BackupArchiveCodec {
                         lastAccessedAt = d.optLong("lastAccessedAt", 0L),
                         createdAt = d.optLong("createdAt"),
                         updatedAt = d.optLong("updatedAt"),
-                        note = d.optString("note")
+                        note = note
                     )
                 )
             }
@@ -307,6 +318,10 @@ object BackupArchiveCodec {
                     }
                     actualSha
                 }
+                val originalName = f.optString("originalName")
+                require(originalName.length <= MAX_ORIGINAL_NAME_LENGTH) {
+                    "Backup original filename exceeds maximum allowed length."
+                }
                 add(
                     BackupDocumentFileBlob(
                         meta = VaultDocumentFile(
@@ -319,7 +334,7 @@ object BackupArchiveCodec {
                             sha256 = verifiedSha,
                             sizeBytes = data.size.toLong(),
                             isEncrypted = false,
-                            originalName = f.optString("originalName"),
+                            originalName = originalName,
                             addedAt = f.optLong("addedAt")
                         ),
                         contentBytes = data

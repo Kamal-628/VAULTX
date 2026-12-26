@@ -861,8 +861,11 @@ fun PasswordsScreen(
                 Text("Import CSV", color = colors.textPrimary)
             },
             text = {
+                val truncationNote = if (result.truncated) {
+                    " Note: Only the first ${CsvImporter.MAX_IMPORT_ROWS} rows are included; remaining rows were skipped."
+                } else ""
                 Text(
-                    "Import ${result.entries.size} login(s) into your encrypted vault? (${result.skippedRows} empty row(s) skipped.) Delete the plaintext CSV file afterwards.",
+                    "Import ${result.entries.size} login(s) into your encrypted vault? (${result.skippedRows} empty row(s) skipped.)$truncationNote Delete the plaintext CSV file afterwards.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = colors.textMuted
                 )

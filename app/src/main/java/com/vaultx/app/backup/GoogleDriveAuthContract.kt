@@ -46,3 +46,7 @@ class UnconfiguredGoogleDriveAuthProvider : GoogleDriveAuthProvider {
 /** Typed exception raised on HTTP 401 so the UI cleanly prompts token reauthorization. */
 class DriveAuthExpiredException(message: String = "Google Drive session expired. Please reconnect your account.") :
     IllegalStateException(message)
+
+/** Typed exception raised on HTTP 404 so stale cached Drive folder IDs can be refreshed once. */
+class DriveNotFoundException(message: String = "Google Drive folder or file was not found (HTTP 404).") :
+    IllegalStateException(message)

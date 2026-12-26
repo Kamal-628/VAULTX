@@ -682,7 +682,14 @@ class VaultRepository(context: Context) {
         val temp = File.createTempFile("pick-", ".pdf", dir)
         try {
             appContext.contentResolver.openInputStream(uri)?.use { input ->
-                temp.outputStream().use { out -> input.copyTo(out) }
+                temp.outputStream().use { out ->
+                    BoundedStreamReader.copyStreamBounded(
+                        input = input,
+                        output = out,
+                        maxBytes = MAX_DOCUMENT_BYTES,
+                        limitMessage = "PDF preview exceeds maximum allowed size."
+                    )
+                }
             } ?: return@runCatching null
             renderLocalFile(temp, mime, page = 0, width = maxWidth).first
         } finally {
@@ -696,6 +703,7 @@ class VaultRepository(context: Context) {
                 PdfRenderer(descriptor).use { renderer ->
                     require(renderer.pageCount > 0) { "This PDF has no pages." }
                     renderer.openPage(page.coerceIn(0, renderer.pageCount - 1)).use { pdf ->
+                        require(pdf.width > 0 && pdf.height > 0) { "This PDF page has invalid dimensions." }
                         val height = (width.toFloat() * pdf.height / pdf.width).toInt().coerceIn(1, 4000)
                         val bitmap = createBitmap(width, height)
                         bitmap.eraseColor(android.graphics.Color.WHITE)

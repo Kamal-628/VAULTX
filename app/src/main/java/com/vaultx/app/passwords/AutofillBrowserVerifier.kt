@@ -333,16 +333,21 @@ object AutofillBrowserVerifier {
         if (pkg.isEmpty() || signingCertSha256Hexes.isEmpty()) return false
         val expected = allowlist[pkg] ?: return false
         if (expected.isEmpty()) return false
+        val normalizedExpected = expected
+            .map { it.trim().lowercase(Locale.ROOT).replace(":", "") }
+            .filter { it.length == 64 }
+            .toSet()
+        if (normalizedExpected.isEmpty()) return false
         val normalizedActual = signingCertSha256Hexes
             .map { it.trim().lowercase(Locale.ROOT).replace(":", "") }
             .filter { it.length == 64 }
             .toSet()
-        return normalizedActual.any { it in expected }
+        return normalizedActual.any { it in normalizedExpected }
     }
 
     /**
      * Strictly normalizes a `ViewNode.webDomain` value to lowercase ASCII Punycode for website matching.
-     * Rejects schemes, paths, userinfo (`@`), backslashes, whitespace, and public suffixes.
+     * Rejects schemes, paths, userinfo (`@`), backslashes, whitespace, invalid ports, and public suffixes.
      * Preserves `www.` when stripping it would collapse an exception domain (e.g. `www.ck`) into a public suffix.
      */
     fun normalizeWebDomain(raw: String?): String? {
@@ -352,7 +357,18 @@ object AutofillBrowserVerifier {
             return null
         }
         if (value.contains('/') || value.contains('?') || value.contains('#')) return null
-        val withoutPort = value.substringBefore(':').trimEnd('.')
+        val colonIdx = value.indexOf(':')
+        val withoutPort = if (colonIdx >= 0) {
+            if (value.indexOf(':', colonIdx + 1) >= 0) return null
+            val portStr = value.substring(colonIdx + 1)
+            val port = portStr.toIntOrNull()
+            if (portStr.isEmpty() || !portStr.all(Char::isDigit) || port == null || port !in 1..65535) {
+                return null
+            }
+            value.substring(0, colonIdx)
+        } else {
+            value
+        }.trimEnd('.')
         val asciiHost = PublicSuffixRules.normalizeToAsciiHost(withoutPort) ?: return null
         val stripped = if (asciiHost.startsWith("www.")) {
             val candidate = asciiHost.removePrefix("www.")
