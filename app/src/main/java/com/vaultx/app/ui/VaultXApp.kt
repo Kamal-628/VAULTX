@@ -211,23 +211,19 @@ fun VaultXApp(
                 onRefreshLockout = vm::refreshLockout,
                 onClearError = vm::clearAuthError,
                 onUnlockWithPin = { pin ->
-                    vm.verifyPinForSection(
-                        pin = pin,
-                        onSuccess = {
-                            authSession.markAuthenticated(com.vaultx.app.security.AuthMethod.PIN)
-                            vm.unlockWithBiometric()
-                        },
-                        onError = { err -> vm.showMessage(err, isError = true) }
-                    )
+                    vm.unlockWithPin(pin) {
+                        authSession.markAuthenticated(com.vaultx.app.security.AuthMethod.PIN)
+                    }
                 },
                 onRequestBiometric = {
+                    vm.clearAuthError()
                     runUnifiedBiometric(
                         "Unlock VAULTX",
                         if (pwRepo.hasBiometricKey()) "One fingerprint unlocks VAULTX, Wallet, and Passwords"
                         else "Verify your fingerprint to open VAULTX",
                         "Use PIN",
                         { vm.unlockWithBiometric() },
-                        { err -> err?.let { vm.showMessage(it, isError = true) } }
+                        { err -> if (err != null) vm.setAuthError(err) }
                     )
                 }
             )

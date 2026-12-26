@@ -281,8 +281,19 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
         mutable.update { it.copy(authError = null) }
     }
 
+    fun setAuthError(message: String?) {
+        mutable.update { it.copy(authError = message?.takeIf { text -> text.isNotBlank() }) }
+    }
+
     fun refreshLockout() {
-        mutable.update { it.copy(lockoutRemainingMs = pinManager.remainingLockoutMs()) }
+        val remaining = pinManager.remainingLockoutMs()
+        mutable.update { current ->
+            val clearError = shouldClearExpiredLockoutError(current.lockoutRemainingMs, remaining)
+            current.copy(
+                lockoutRemainingMs = remaining,
+                authError = if (clearError) null else current.authError
+            )
+        }
     }
 
     fun enableAppLockWithPin(pin: String, onSuccess: () -> Unit, onError: (String) -> Unit) {
@@ -388,7 +399,7 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun unlockWithPin(pin: String) {
+    fun unlockWithPin(pin: String, onSuccess: () -> Unit = {}) {
         if (state.value.authBusy) return
         viewModelScope.launch {
             mutable.update { it.copy(authBusy = true, authError = null) }
@@ -396,32 +407,31 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
                 pinManager.verify(pin.toCharArray())
             }
             when (result) {
-                is PinVerifyResult.Success -> mutable.update {
-                    it.copy(authBusy = false, isLocked = false, authError = null, lockoutRemainingMs = 0L)
+                is PinVerifyResult.Success -> {
+                    onSuccess()
+                    mutable.update {
+                        it.copy(authBusy = false, isLocked = false, authError = null, lockoutRemainingMs = 0L)
+                    }
                 }
                 is PinVerifyResult.Invalid -> mutable.update {
                     it.copy(
                         authBusy = false,
                         lockoutRemainingMs = result.lockoutMs,
-                        authError = if (result.lockoutMs > 0L) {
-                            "Too many attempts. Wait ${(result.lockoutMs / 1000L).coerceAtLeast(1L)}s."
-                        } else {
-                            "Incorrect PIN. ${result.remainingBeforeLock} attempt(s) left."
-                        }
+                        authError = formatPinVerifyError(result)
                     )
                 }
                 is PinVerifyResult.LockedOut -> mutable.update {
                     it.copy(
                         authBusy = false,
                         lockoutRemainingMs = result.remainingMs,
-                        authError = "Locked out. Try again in ${((result.remainingMs + 999L) / 1000L).coerceAtLeast(1L)}s."
+                        authError = formatPinVerifyError(result)
                     )
                 }
                 is PinVerifyResult.StorageUnavailable -> mutable.update {
                     it.copy(
                         authBusy = false,
                         appLockStorageUnavailable = true,
-                        authError = "PIN storage is unavailable or corrupted. Verify with fingerprint if enabled."
+                        authError = formatPinVerifyError(result)
                     )
                 }
             }
@@ -978,5 +988,28 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
             repo.clearSharedCache()
             mutable.update { it.copy(message = UiMessage(text = "Temporary cache cleared")) }
         }
+    }
+
+    companion object {
+        fun formatPinVerifyError(result: PinVerifyResult): String? = when (result) {
+            is PinVerifyResult.Success -> null
+            is PinVerifyResult.Invalid -> {
+                if (result.lockoutMs > 0L) {
+                    val secs = ((result.lockoutMs + 999L) / 1000L).coerceAtLeast(1L)
+                    "Too many attempts. Wait ${secs}s."
+                } else {
+                    "Incorrect PIN. ${result.remainingBeforeLock} attempt(s) left."
+                }
+            }
+            is PinVerifyResult.LockedOut -> {
+                val secs = ((result.remainingMs + 999L) / 1000L).coerceAtLeast(1L)
+                "Locked out. Try again in ${secs}s."
+            }
+            is PinVerifyResult.StorageUnavailable ->
+                "PIN storage is unavailable or corrupted. Verify with fingerprint if enabled."
+        }
+
+        fun shouldClearExpiredLockoutError(previousRemainingMs: Long, nextRemainingMs: Long): Boolean =
+            previousRemainingMs > 0L && nextRemainingMs == 0L
     }
 }

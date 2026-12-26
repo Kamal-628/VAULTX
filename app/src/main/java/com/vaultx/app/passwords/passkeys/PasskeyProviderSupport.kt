@@ -10,6 +10,7 @@ import android.os.Build
 import android.provider.Settings
 import androidx.annotation.RequiresApi
 import androidx.biometric.BiometricManager
+import com.vaultx.app.security.AuthSessionManager
 
 enum class PasskeyProviderStatus(val label: String) {
     UNSUPPORTED_ANDROID_VERSION("Requires Android 14+"),
@@ -25,6 +26,16 @@ object PasskeyProviderSupport {
 
     fun isSupported(sdkInt: Int = Build.VERSION.SDK_INT): Boolean =
         sdkInt >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE
+
+    /**
+     * Fail-closed gate for Credential Manager: requires both an unlocked encrypted vault
+     * and an active, non-expired monotonic auth session.
+     */
+    fun isCredentialSessionActive(
+        vaultUnlocked: Boolean,
+        authSession: AuthSessionManager,
+        lockTimeoutSeconds: Int
+    ): Boolean = vaultUnlocked && authSession.isSessionValid(lockTimeoutSeconds)
 
     @RequiresApi(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
     fun serviceComponent(context: Context): ComponentName =

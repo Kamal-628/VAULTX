@@ -33,6 +33,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -136,10 +137,24 @@ class PasskeyCredentialActivity : FragmentActivity() {
         }
     }
 
+    private fun isCredentialSessionActive(vaultUnlocked: Boolean = app.passwordVault.unlocked.value): Boolean =
+        PasskeyProviderSupport.isCredentialSessionActive(
+            vaultUnlocked = vaultUnlocked,
+            authSession = app.authSession,
+            lockTimeoutSeconds = app.preferences.settings.value.lockTimeoutSeconds
+        )
+
+    private fun lockExpiredCredentialSession() {
+        app.authSession.invalidate()
+        app.passwordVault.lock()
+    }
+
     @Composable
     private fun HandleCreateFlow(request: ProviderCreateCredentialRequest) {
         val pwRepo = app.passwordVault
         val unlocked by pwRepo.unlocked.collectAsState()
+        val sessionState by app.authSession.state.collectAsState()
+        val settings by app.preferences.settings.collectAsState()
         val hasVault by pwRepo.hasVault.collectAsState()
         val pwPayload by pwRepo.payload.collectAsState()
         val scope = rememberCoroutineScope()
@@ -147,7 +162,18 @@ class PasskeyCredentialActivity : FragmentActivity() {
         var busy by remember { mutableStateOf(false) }
         var uiError by remember { mutableStateOf<String?>(null) }
 
-        if (!unlocked) {
+        val sessionActive = PasskeyProviderSupport.isCredentialSessionActive(
+            vaultUnlocked = unlocked,
+            authSession = app.authSession,
+            lockTimeoutSeconds = settings.lockTimeoutSeconds
+        )
+        LaunchedEffect(unlocked, sessionState, settings.lockTimeoutSeconds) {
+            if (unlocked && !sessionActive) {
+                lockExpiredCredentialSession()
+            }
+        }
+
+        if (!sessionActive) {
             VaultUnlockCard(
                 hasVault = hasVault,
                 canBio = hasVault && pwRepo.hasBiometricKey() && canStrongBiometric(),
@@ -271,6 +297,10 @@ class PasskeyCredentialActivity : FragmentActivity() {
                                 icon = Icons.Rounded.Fingerprint,
                                 modifier = Modifier.fillMaxWidth(),
                                 onClick = {
+                                    if (!isCredentialSessionActive()) {
+                                        lockExpiredCredentialSession()
+                                        return@GlassButton
+                                    }
                                     if (!PasskeyProviderSupport.hasDeviceUserVerification(this@PasskeyCredentialActivity)) {
                                         uiError = "Enable a device screen lock or fingerprint in Android Settings to create passkeys."
                                         return@GlassButton
@@ -333,6 +363,10 @@ class PasskeyCredentialActivity : FragmentActivity() {
                                 text = "Save Encrypted",
                                 modifier = Modifier.fillMaxWidth(),
                                 onClick = {
+                                    if (!isCredentialSessionActive()) {
+                                        lockExpiredCredentialSession()
+                                        return@GlassButton
+                                    }
                                     busy = true
                                     scope.launch {
                                         runCatching {
@@ -371,6 +405,8 @@ class PasskeyCredentialActivity : FragmentActivity() {
     private fun HandleGetFlow(request: ProviderGetCredentialRequest) {
         val pwRepo = app.passwordVault
         val unlocked by pwRepo.unlocked.collectAsState()
+        val sessionState by app.authSession.state.collectAsState()
+        val settings by app.preferences.settings.collectAsState()
         val hasVault by pwRepo.hasVault.collectAsState()
         val pwPayload by pwRepo.payload.collectAsState()
         val scope = rememberCoroutineScope()
@@ -378,7 +414,18 @@ class PasskeyCredentialActivity : FragmentActivity() {
         var busy by remember { mutableStateOf(false) }
         var uiError by remember { mutableStateOf<String?>(null) }
 
-        if (!unlocked) {
+        val sessionActive = PasskeyProviderSupport.isCredentialSessionActive(
+            vaultUnlocked = unlocked,
+            authSession = app.authSession,
+            lockTimeoutSeconds = settings.lockTimeoutSeconds
+        )
+        LaunchedEffect(unlocked, sessionState, settings.lockTimeoutSeconds) {
+            if (unlocked && !sessionActive) {
+                lockExpiredCredentialSession()
+            }
+        }
+
+        if (!sessionActive) {
             VaultUnlockCard(
                 hasVault = hasVault,
                 canBio = hasVault && pwRepo.hasBiometricKey() && canStrongBiometric(),
@@ -478,7 +525,11 @@ class PasskeyCredentialActivity : FragmentActivity() {
                 return
             }
 
-            val performSign: (PasskeyRecord) -> Unit = { record ->
+            val performSign: (PasskeyRecord) -> Unit = performSign@{ record ->
+                if (!isCredentialSessionActive()) {
+                    lockExpiredCredentialSession()
+                    return@performSign
+                }
                 val sigRes = runCatching { PasskeyKeystore.createSignSignature(record.keystoreAlias) }
                 sigRes.onFailure { err ->
                     uiError = if (PasskeyKeystore.isKeyInvalidated(err)) {
@@ -589,6 +640,10 @@ class PasskeyCredentialActivity : FragmentActivity() {
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clickable {
+                                    if (!isCredentialSessionActive()) {
+                                        lockExpiredCredentialSession()
+                                        return@clickable
+                                    }
                                     authenticateUserVerification(
                                         title = "Use Saved Password",
                                         subtitle = "Fill login for ${entry.title}",
