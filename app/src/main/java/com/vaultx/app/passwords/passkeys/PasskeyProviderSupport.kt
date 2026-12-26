@@ -37,6 +37,18 @@ object PasskeyProviderSupport {
         lockTimeoutSeconds: Int
     ): Boolean = vaultUnlocked && authSession.isSessionValid(lockTimeoutSeconds)
 
+    /**
+     * Formats a generic master-password unlock error, surfacing remaining lockout time
+     * when password-unlock throttling is active.
+     */
+    fun formatMasterPasswordError(hasVault: Boolean, remainingLockoutMs: Long): String {
+        if (remainingLockoutMs > 0L) {
+            val secs = ((remainingLockoutMs + 999L) / 1000L).coerceAtLeast(1L)
+            return "Too many attempts. Try again in ${secs}s."
+        }
+        return if (hasVault) "Incorrect master password." else "Use at least 8 characters."
+    }
+
     @RequiresApi(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
     fun serviceComponent(context: Context): ComponentName =
         ComponentName(context.applicationContext, VaultXCredentialProviderService::class.java)

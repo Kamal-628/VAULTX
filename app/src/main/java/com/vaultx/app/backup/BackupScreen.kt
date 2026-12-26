@@ -814,7 +814,11 @@ fun BackupDialog(
                                         icon = Icons.Rounded.Sync,
                                         badgeColor = colors.accentAmber,
                                         title = "Auto-backup preference",
-                                        subtitle = if (currentEmail != null) "Saved for $currentEmail only" else "Connect an account first",
+                                        subtitle = if (currentEmail != null) {
+                                            "Saved preference only for $currentEmail — scheduled background backups are not yet enabled"
+                                        } else {
+                                            "Connect an account first — scheduled background backups are not yet enabled"
+                                        },
                                         enabled = currentEmail != null,
                                         trailing = {
                                             VaultSwitch(

@@ -115,6 +115,8 @@ dependencies {
     implementation("com.google.mlkit:text-recognition:16.0.1")
     implementation("androidx.biometric:biometric:1.1.0")
     implementation("androidx.credentials:credentials:1.5.0")
+    // Explicitly declare ExifInterface (used directly by VaultRepository.kt; previously transitive 1.0.0 via ML Kit vision-common:17.3.0).
+    implementation("androidx.exifinterface:exifinterface:1.3.7")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
 
     // Google Identity Services AuthorizationClient for per-user Google Drive (`drive.file` scope only)

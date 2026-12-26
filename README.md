@@ -119,11 +119,12 @@ Get the latest signed production Android APK from **[GitHub Releases (`v1.1.0`)]
 ./gradlew -p passkey-tester clean testDebugUnitTest assembleDebug --no-daemon
 ```
 
-**Verification results (last full run, `v1.0.0`):**
-- **Unit tests:** `98 / 98` passed (`0` failures, `0` errors, `0` skipped) across 16 suites.
-- **Android Lint:** `0` errors, `27` warnings (`[ExifInterface]` eliminated; `lintVitalRelease` passed).
-- **Debug APK:** Built cleanly (`app/build/outputs/apk/debug/app-debug.apk`, `62M`, `com.vaultx.app`).
-- **Signed Release APK:** Built with R8 shrinking and resource shrinking, signed with APK Signature Scheme **v2 + v3** (`v1 = false`, RSA 4096-bit), published as `VAULTX-v1.0.0.apk` (`44.58 MiB`), and installed/tested on physical device.
+**Historical verification results (last full recorded run, `v1.0.0`):**
+- **Unit tests (historical `v1.0.0`):** `98 / 98` passed (`0` failures, `0` errors, `0` skipped) across 16 suites.
+- **Current JVM unit tests (`v1.1.0` local branch, verified):** `121 / 121` passed (`0` failures, `0` errors, `0` skipped) across `21` suites (`./gradlew testDebugUnitTest --no-daemon`).
+- **Android Lint (historical `v1.0.0`):** `0` errors, `27` warnings (`[ExifInterface]` eliminated; `lintVitalRelease` passed).
+- **Debug APK (historical `v1.0.0`):** Built cleanly (`app/build/outputs/apk/debug/app-debug.apk`, `62M`, `com.vaultx.app`).
+- **Signed Release APK (historical `v1.0.0`):** Built with R8 shrinking and resource shrinking, signed with APK Signature Scheme **v2 + v3** (`v1 = false`, RSA 4096-bit), published as `VAULTX-v1.0.0.apk` (`44.58 MiB`), and installed/tested on physical device.
 - **Note:** Automated JVM unit tests do **not** replace instrumented on-device testing across multiple Android versions or an independent third-party security audit.
 
 ---

@@ -2,7 +2,7 @@
 
 **Effective Date:** December 24, 2026  
 **Application:** VAULTX (`com.vaultx.app`)  
-**Version:** `1.0.0`
+**Version:** `1.1.0`
 
 ## 1. Summary
 
