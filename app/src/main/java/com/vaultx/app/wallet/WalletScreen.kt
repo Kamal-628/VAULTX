@@ -84,12 +84,16 @@ import androidx.compose.ui.unit.dp
 import com.vaultx.app.security.SecureClipboard
 import com.vaultx.app.ui.AccentBlue
 import com.vaultx.app.ui.AccentMint
+import com.vaultx.app.ui.AnimatedCopyIconButton
+import com.vaultx.app.ui.AnimatedFavoriteIconButton
 import com.vaultx.app.ui.CardDark
 import com.vaultx.app.ui.DangerRed
+import com.vaultx.app.ui.EmptyStateFloat
 import com.vaultx.app.ui.GlassBottomSheet
 import com.vaultx.app.ui.GlassButton
 import com.vaultx.app.ui.GlassCard
 import com.vaultx.app.ui.GlassStatusBadge
+import com.vaultx.app.ui.MotionEntrance
 import com.vaultx.app.ui.OutlineSubtle
 import com.vaultx.app.ui.SurfaceDark
 import com.vaultx.app.ui.TextMuted
@@ -155,27 +159,31 @@ fun WalletScreen(
                 modifier = Modifier.fillMaxSize().padding(24.dp),
                 contentAlignment = Alignment.Center
             ) {
-                Surface(
-                    shape = RoundedCornerShape(24.dp),
-                    color = CardDark,
-                    border = BorderStroke(1.dp, OutlineSubtle),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(
-                        modifier = Modifier.padding(26.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                MotionEntrance {
+                    Surface(
+                        shape = RoundedCornerShape(24.dp),
+                        color = CardDark,
+                        border = BorderStroke(1.dp, OutlineSubtle),
+                        modifier = Modifier.fillMaxWidth()
                     ) {
-                        Icon(Icons.Rounded.Lock, contentDescription = null, tint = AccentBlue, modifier = Modifier.size(40.dp))
-                        Text("Unlock Encrypted Wallet", style = MaterialTheme.typography.titleLarge, color = TextPrimary)
+                        Column(
+                            modifier = Modifier.padding(26.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            EmptyStateFloat {
+                                Icon(Icons.Rounded.Lock, contentDescription = null, tint = AccentBlue, modifier = Modifier.size(40.dp))
+                            }
+                            Text("Unlock Encrypted Wallet", style = MaterialTheme.typography.titleLarge, color = TextPrimary)
                         Text(
                             "Bank card references live inside your AES-256-GCM encrypted vault. CVV, ATM PIN, and OTP are never stored.",
                             style = MaterialTheme.typography.bodyMedium,
                             color = TextMuted,
                             textAlign = TextAlign.Center
                         )
-                        Button(onClick = onUnlockVault, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-                            Text("Open Passwords & Card Vault")
+                            Button(onClick = onUnlockVault, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+                                Text("Open Passwords & Card Vault")
+                            }
                         }
                     }
                 }
@@ -188,29 +196,33 @@ fun WalletScreen(
                 modifier = Modifier.fillMaxSize().padding(24.dp),
                 contentAlignment = Alignment.Center
             ) {
-                Surface(
-                    shape = RoundedCornerShape(24.dp),
-                    color = CardDark,
-                    border = BorderStroke(1.dp, OutlineSubtle),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(
-                        modifier = Modifier.padding(26.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                MotionEntrance {
+                    Surface(
+                        shape = RoundedCornerShape(24.dp),
+                        color = CardDark,
+                        border = BorderStroke(1.dp, OutlineSubtle),
+                        modifier = Modifier.fillMaxWidth()
                     ) {
-                        Icon(Icons.Rounded.CreditCard, contentDescription = null, tint = AccentBlue, modifier = Modifier.size(40.dp))
-                        Text("No cards yet", style = MaterialTheme.typography.titleLarge, color = TextPrimary)
+                        Column(
+                            modifier = Modifier.padding(26.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            EmptyStateFloat {
+                                Icon(Icons.Rounded.CreditCard, contentDescription = null, tint = AccentBlue, modifier = Modifier.size(40.dp))
+                            }
+                            Text("No cards yet", style = MaterialTheme.typography.titleLarge, color = TextPrimary)
                         Text(
                             "Add RuPay, Visa, Mastercard, or Amex reference cards with an animated vertical stack and 3D flip.",
                             style = MaterialTheme.typography.bodyMedium,
                             color = TextMuted,
                             textAlign = TextAlign.Center
                         )
-                        Button(onClick = { creatingCard = true }) {
-                            Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Add first card")
+                            Button(onClick = { creatingCard = true }) {
+                                Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Add first card")
+                            }
                         }
                     }
                 }
@@ -309,27 +321,30 @@ fun WalletScreen(
                                 tint = TextPrimary
                             )
                         }
-                        IconButton(onClick = {
-                            val doCopy = {
-                                SecureClipboard.copySensitive(context, "Card number", latest.number, sensitive = true)
-                                onCopied("Card number copied (auto-clears in 30s)")
-                            }
-                            if (requireAuthForSensitive) {
-                                onAuthenticateSensitive("Copy card number") { doCopy() }
-                            } else {
-                                doCopy()
-                            }
-                        }) {
-                            Icon(Icons.Rounded.ContentCopy, contentDescription = "Copy number", tint = AccentMint)
-                        }
-                    }
-                    IconButton(onClick = { onToggleFavorite(latest.id) }) {
-                        Icon(
-                            if (latest.isFavorite) Icons.Rounded.Star else Icons.Rounded.StarOutline,
-                            contentDescription = "Favorite",
-                            tint = if (latest.isFavorite) Color(0xFFF5C67D) else TextMuted
+                        AnimatedCopyIconButton(
+                            onCopy = {
+                                val doCopy = {
+                                    SecureClipboard.copySensitive(context, "Card number", latest.number, sensitive = true)
+                                    onCopied("Card number copied (auto-clears in 30s)")
+                                }
+                                if (requireAuthForSensitive) {
+                                    onAuthenticateSensitive("Copy card number") { doCopy() }
+                                } else {
+                                    doCopy()
+                                }
+                            },
+                            contentDescription = "Copy number",
+                            tint = AccentMint,
+                            confirmTint = AccentMint
                         )
                     }
+                    AnimatedFavoriteIconButton(
+                        isFavorite = latest.isFavorite,
+                        onClick = { onToggleFavorite(latest.id) },
+                        activeTint = Color(0xFFF5C67D),
+                        inactiveTint = TextMuted,
+                        contentDescription = if (latest.isFavorite) "Remove card from favorites" else "Favorite card"
+                    )
                     IconButton(onClick = {
                         editingCard = latest
                         selectedCard = null
@@ -538,6 +553,7 @@ private fun WalletCardEditorDialog(
                 GlassButton(
                     text = if (saving) "Saving…" else "Save",
                     enabled = !saving,
+                    loading = saving,
                     onClick = {
                         val err = WalletCardValidation.validate(title, bank, holder, number, expiry)
                         if (err != null) {

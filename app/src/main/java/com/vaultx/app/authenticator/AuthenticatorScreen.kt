@@ -49,6 +49,8 @@ import androidx.compose.ui.window.DialogProperties
 import com.vaultx.app.passwords.VaultEntry
 import com.vaultx.app.passwords.VaultEntryType
 import com.vaultx.app.security.SecureClipboard
+import com.vaultx.app.ui.AnimatedCopyIconButton
+import com.vaultx.app.ui.EmptyStateFloat
 import com.vaultx.app.ui.InsetGroupCard
 import com.vaultx.app.ui.InsetHairline
 import com.vaultx.app.ui.InsetSectionFooter
@@ -108,7 +110,9 @@ fun AuthenticatorDialog(
                                     horizontalAlignment = Alignment.CenterHorizontally,
                                     verticalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
-                                    Icon(Icons.Rounded.Schedule, contentDescription = null, tint = colors.accentIndigo, modifier = Modifier.size(38.dp))
+                                    EmptyStateFloat {
+                                        Icon(Icons.Rounded.Schedule, contentDescription = null, tint = colors.accentIndigo, modifier = Modifier.size(38.dp))
+                                    }
                                     Text("No Verification Codes", style = MaterialTheme.typography.titleLarge, color = colors.textPrimary)
                                     Text(
                                         "Add a Base32 setup key or otpauth:// link. Codes are generated offline using RFC 6238.",
@@ -139,13 +143,22 @@ fun AuthenticatorDialog(
                                     val urgent = remaining <= 5
                                     val formatted = if (code.length == 6) "${code.substring(0, 3)} ${code.substring(3)}" else code
 
+                                    var justCopied by remember(entry.id) { mutableStateOf(false) }
+                                    LaunchedEffect(justCopied) {
+                                        if (justCopied) {
+                                            delay(com.vaultx.app.ui.VaultXMotionSpecs.COPY_CONFIRM_MS)
+                                            justCopied = false
+                                        }
+                                    }
+                                    val copyCodeAction = {
+                                        SecureClipboard.copySensitive(context, "Verification code", code, sensitive = true, clearAfterMs = 20_000L)
+                                        justCopied = true
+                                        onCopied("Code copied (clears in 20s)")
+                                    }
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .clickable {
-                                                SecureClipboard.copySensitive(context, "Verification code", code, sensitive = true, clearAfterMs = 20_000L)
-                                                onCopied("Code copied (clears in 20s)")
-                                            }
+                                            .clickable { copyCodeAction() }
                                             .padding(horizontal = 16.dp, vertical = 12.dp),
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(12.dp)
@@ -167,7 +180,12 @@ fun AuthenticatorDialog(
                                             )
                                         }
                                         TotpRingBadge(remaining = remaining, progress = progress, urgent = urgent)
-                                        Icon(Icons.Rounded.ContentCopy, contentDescription = "Copy", tint = colors.accentBlue, modifier = Modifier.size(20.dp))
+                                        AnimatedCopyIconButton(
+                                            onCopy = copyCodeAction,
+                                            contentDescription = "Copy verification code",
+                                            tint = colors.accentBlue,
+                                            copiedOverride = justCopied
+                                        )
                                     }
                                     if (idx < totpEntries.lastIndex) InsetHairline(startIndent = 66.dp)
                                 }

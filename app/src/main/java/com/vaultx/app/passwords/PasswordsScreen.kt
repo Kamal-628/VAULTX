@@ -106,6 +106,7 @@ import com.vaultx.app.passwords.passkeys.PasskeyProviderSupport
 import com.vaultx.app.passwords.passkeys.PasskeyRecord
 import com.vaultx.app.security.SecureClipboard
 import com.vaultx.app.storage.BoundedStreamReader
+import com.vaultx.app.ui.AnimatedCopyIconButton
 import com.vaultx.app.ui.ColoredPasswordDisplay
 import com.vaultx.app.ui.GlassButton
 import com.vaultx.app.ui.GlassCard
@@ -120,6 +121,7 @@ import com.vaultx.app.ui.SiteMonogramBadge
 import com.vaultx.app.ui.StrengthSegmentsBar
 import com.vaultx.app.ui.VXColors
 import com.vaultx.app.ui.VaultCategoryTile
+import com.vaultx.app.ui.VaultExpandableSection
 import com.vaultx.app.ui.VaultLargeHeader
 import com.vaultx.app.ui.VaultSearchField
 import com.vaultx.app.ui.VaultSegmentedControl
@@ -1130,12 +1132,14 @@ private fun PasswordDetailDialog(
                                                 TotpRingBadge(rem, rem.toFloat() / cfg.periodSeconds.toFloat(), urgent)
                                             }
                                         }
-                                        IconButton(onClick = {
-                                            SecureClipboard.copySensitive(context, "Verification code", code, sensitive = true, clearAfterMs = 20_000L)
-                                            onCopied("Code copied (clears in 20s)")
-                                        }) {
-                                            Icon(Icons.Rounded.ContentCopy, contentDescription = "Copy code", tint = colors.accentBlue, modifier = Modifier.size(20.dp))
-                                        }
+                                        AnimatedCopyIconButton(
+                                            onCopy = {
+                                                SecureClipboard.copySensitive(context, "Verification code", code, sensitive = true, clearAfterMs = 20_000L)
+                                                onCopied("Code copied (clears in 20s)")
+                                            },
+                                            contentDescription = "Copy code",
+                                            tint = colors.accentBlue
+                                        )
                                     }
                                 }
                             }
@@ -1153,12 +1157,14 @@ private fun PasswordDetailDialog(
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         Text(entry.url, fontSize = 16.sp, color = colors.accentBlue, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                        IconButton(onClick = {
-                                            SecureClipboard.copySensitive(context, "Website", entry.url, sensitive = false)
-                                            onCopied("Website copied")
-                                        }) {
-                                            Icon(Icons.Rounded.ContentCopy, contentDescription = "Copy URL", tint = colors.accentBlue, modifier = Modifier.size(20.dp))
-                                        }
+                                        AnimatedCopyIconButton(
+                                            onCopy = {
+                                                SecureClipboard.copySensitive(context, "Website", entry.url, sensitive = false)
+                                                onCopied("Website copied")
+                                            },
+                                            contentDescription = "Copy URL",
+                                            tint = colors.accentBlue
+                                        )
                                     }
                                 }
                             }
@@ -1205,29 +1211,42 @@ private fun PasswordDetailDialog(
                         }
                     }
 
-                    // Password history section
+                    // Password history section (collapsed by default with smooth expand/collapse)
                     if (entry.passwordHistory.isNotEmpty()) {
                         item {
+                            var historyExpanded by remember(entry.id) { mutableStateOf(false) }
                             Column {
                                 InsetSectionHeader("Password History")
                                 InsetGroupCard {
-                                    entry.passwordHistory.forEachIndexed { idx, hist ->
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 11.dp),
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            Column(modifier = Modifier.weight(1f)) {
-                                                Text("••••••••••••", color = colors.textPrimary, fontSize = 15.sp)
-                                                Text("Changed ${dateFormat.format(Date(hist.changedAt))}", fontSize = 12.sp, color = colors.textMuted)
-                                            }
-                                            IconButton(onClick = {
-                                                SecureClipboard.copySensitive(context, "Previous password", hist.password, sensitive = true)
-                                                onCopied("Previous password copied (30s)")
-                                            }) {
-                                                Icon(Icons.Rounded.ContentCopy, contentDescription = "Copy", tint = colors.accentBlue, modifier = Modifier.size(18.dp))
+                                    VaultExpandableSection(
+                                        title = "${entry.passwordHistory.size} previous password(s)",
+                                        subtitle = "Tap to ${if (historyExpanded) "hide" else "show"} change timestamps",
+                                        expanded = historyExpanded,
+                                        onToggle = { historyExpanded = !historyExpanded }
+                                    ) {
+                                        Column {
+                                            entry.passwordHistory.forEachIndexed { idx, hist ->
+                                                InsetHairline()
+                                                Row(
+                                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 11.dp),
+                                                    verticalAlignment = Alignment.CenterVertically
+                                                ) {
+                                                    Column(modifier = Modifier.weight(1f)) {
+                                                        Text("••••••••••••", color = colors.textPrimary, fontSize = 15.sp)
+                                                        Text("Changed ${dateFormat.format(Date(hist.changedAt))}", fontSize = 12.sp, color = colors.textMuted)
+                                                    }
+                                                    AnimatedCopyIconButton(
+                                                        onCopy = {
+                                                            SecureClipboard.copySensitive(context, "Previous password", hist.password, sensitive = true)
+                                                            onCopied("Previous password copied (30s)")
+                                                        },
+                                                        contentDescription = "Copy previous password",
+                                                        iconSize = 18.dp,
+                                                        tint = colors.accentBlue
+                                                    )
+                                                }
                                             }
                                         }
-                                        if (idx < entry.passwordHistory.lastIndex) InsetHairline()
                                     }
                                 }
                             }
@@ -1290,12 +1309,14 @@ private fun DetailCopyFieldRow(label: String, value: String, sensitive: Boolean,
             Text(label, fontSize = 12.sp, color = colors.textMuted)
             Text(value, fontSize = 16.sp, color = colors.textPrimary)
         }
-        IconButton(onClick = {
-            SecureClipboard.copySensitive(context, label, value, sensitive = sensitive)
-            onCopied(if (sensitive) "$label copied (clears in 30s)" else "$label copied")
-        }) {
-            Icon(Icons.Rounded.ContentCopy, contentDescription = "Copy $label", tint = colors.accentBlue, modifier = Modifier.size(20.dp))
-        }
+        AnimatedCopyIconButton(
+            onCopy = {
+                SecureClipboard.copySensitive(context, label, value, sensitive = sensitive)
+                onCopied(if (sensitive) "$label copied (clears in 30s)" else "$label copied")
+            },
+            contentDescription = "Copy $label",
+            tint = colors.accentBlue
+        )
     }
 }
 

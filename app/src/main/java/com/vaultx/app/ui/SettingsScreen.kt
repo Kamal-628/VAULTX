@@ -2,6 +2,8 @@ package com.vaultx.app.ui
 
 import android.content.Intent
 import android.provider.Settings
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -16,7 +18,9 @@ import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.draw.clip
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AcUnit
 import androidx.compose.material.icons.rounded.AutoAwesome
@@ -231,6 +235,14 @@ fun SettingsDialog(
                                     onCheckedChange = onSetEncryptionMode
                                 )
                                 if (state.migrationRunning) {
+                                    val targetProgress = if (state.migrationTotal > 0) {
+                                        (state.migrationDone.toFloat() / state.migrationTotal.toFloat()).coerceIn(0f, 1f)
+                                    } else 0f
+                                    val smoothProgress by animateFloatAsState(
+                                        targetValue = targetProgress,
+                                        animationSpec = tween(VaultXMotion.SMALL_MS),
+                                        label = "MigrationProgress"
+                                    )
                                     Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                         Text(
                                             "Migrating ${state.migrationDone}/${state.migrationTotal} files...",
@@ -239,11 +251,13 @@ fun SettingsDialog(
                                             style = MaterialTheme.typography.labelMedium.tabular()
                                         )
                                         LinearProgressIndicator(
-                                            progress = {
-                                                if (state.migrationTotal > 0) state.migrationDone.toFloat() / state.migrationTotal.toFloat() else 0f
-                                            },
-                                            modifier = Modifier.fillMaxWidth(),
-                                            color = colors.accentBlue
+                                            progress = { smoothProgress },
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(6.dp)
+                                                .clip(CircleShape),
+                                            color = colors.accentBlue,
+                                            trackColor = colors.outlineSubtle
                                         )
                                     }
                                 }

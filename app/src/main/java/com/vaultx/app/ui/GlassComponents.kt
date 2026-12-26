@@ -4,6 +4,8 @@ import android.os.Build
 import android.view.HapticFeedbackConstants
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -43,6 +45,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -51,6 +54,7 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -334,26 +338,30 @@ fun GlassButton(
     icon: ImageVector? = null,
     primary: Boolean = true,
     enabled: Boolean = true,
-    destructive: Boolean = false
+    destructive: Boolean = false,
+    loading: Boolean = false
 ) {
     val colors = VXColors
     val view = LocalView.current
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
     val scale by animateFloatAsState(
-        targetValue = if (pressed && enabled) 0.975f else 1f,
-        animationSpec = tween(VaultXMotion.PRESS_MS),
+        targetValue = if (pressed && enabled && !loading) 0.965f else 1f,
+        animationSpec = spring(
+            dampingRatio = 0.72f,
+            stiffness = Spring.StiffnessMedium
+        ),
         label = "GlassButtonScale"
     )
     val shape = RoundedCornerShape(14.dp)
     val bgBrush = when {
-        !enabled -> SolidColor(colors.cardElevated.copy(alpha = 0.55f))
+        !enabled && !loading -> SolidColor(colors.cardElevated.copy(alpha = 0.55f))
         destructive -> Brush.horizontalGradient(listOf(colors.dangerRed, Color(0xFFDC2626)))
         primary -> Brush.horizontalGradient(listOf(colors.accentViolet, colors.accentBlue))
         else -> Brush.verticalGradient(listOf(colors.glassFillTop, colors.glassFillBottom))
     }
     val fg = when {
-        !enabled -> colors.textMuted
+        !enabled && !loading -> colors.textMuted
         primary || destructive -> Color.White
         else -> colors.textPrimary
     }
@@ -369,7 +377,7 @@ fun GlassButton(
             .background(bgBrush)
             .border(
                 width = 0.9.dp,
-                brush = if (primary && enabled) {
+                brush = if (primary && (enabled || loading)) {
                     Brush.horizontalGradient(listOf(Color(0x66FFFFFF), Color(0x33C4B5FD)))
                 } else {
                     glassBorderBrush()
@@ -377,7 +385,7 @@ fun GlassButton(
                 shape = shape
             )
             .clickable(
-                enabled = enabled,
+                enabled = enabled && !loading,
                 interactionSource = interactionSource,
                 indication = null
             ) {
@@ -388,7 +396,14 @@ fun GlassButton(
         horizontalArrangement = Arrangement.Center,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        if (icon != null) {
+        if (loading) {
+            CircularProgressIndicator(
+                modifier = Modifier.size(16.dp),
+                strokeWidth = 2.dp,
+                color = fg
+            )
+            Spacer(Modifier.width(8.dp))
+        } else if (icon != null) {
             Icon(
                 imageVector = icon,
                 contentDescription = null,
@@ -397,14 +412,20 @@ fun GlassButton(
             )
             Spacer(Modifier.width(8.dp))
         }
-        Text(
-            text = text,
-            color = fg,
-            fontSize = 15.sp,
-            fontWeight = FontWeight.SemiBold,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
+        AnimatedContent(
+            targetState = text,
+            transitionSpec = { fadeIn(tween(120)) togetherWith fadeOut(tween(90)) },
+            label = "GlassButtonLabel"
+        ) { label ->
+            Text(
+                text = label,
+                color = fg,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
     }
 }
 
@@ -709,6 +730,7 @@ fun GlassNavigationBar(
 ) {
     val colors = VXColors
     val view = LocalView.current
+    val reduceMotion = LocalSystemMotionState.current.reduceMotion
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -727,12 +749,12 @@ fun GlassNavigationBar(
                 val selected = idx == selectedIndex
                 val tint by animateColorAsState(
                     targetValue = if (selected) colors.accentVioletSoft else colors.textMuted,
-                    animationSpec = tween(VaultXMotion.SMALL_MS),
+                    animationSpec = tween(if (reduceMotion) 1 else VaultXMotion.SMALL_MS, easing = FastOutSlowInEasing),
                     label = "NavTint"
                 )
                 val pillScale by animateFloatAsState(
-                    targetValue = if (selected) 1f else 0.85f,
-                    animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+                    targetValue = if (selected) 1f else 0.90f,
+                    animationSpec = tween(if (reduceMotion) 1 else VaultXMotion.SMALL_MS, easing = FastOutSlowInEasing),
                     label = "NavScale"
                 )
                 Column(
@@ -781,7 +803,7 @@ fun GlassNavigationBar(
     }
 }
 
-/** Frosted glass ModalBottomSheet with consistent rounding, spring feel & FLAG_SECURE protection. */
+/** Frosted glass ModalBottomSheet with consistent rounding, spring entrance & FLAG_SECURE protection. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun GlassBottomSheet(
@@ -789,6 +811,22 @@ fun GlassBottomSheet(
     flagSecureEnabled: Boolean = true,
     content: @Composable ColumnScope.() -> Unit
 ) {
+    val systemMotion = LocalSystemMotionState.current
+    val alpha = remember { Animatable(if (systemMotion.reduceMotion) 1f else 0f) }
+    val shiftY = remember { Animatable(if (systemMotion.reduceMotion) 0f else 22f) }
+    LaunchedEffect(systemMotion.reduceMotion) {
+        if (systemMotion.reduceMotion) {
+            alpha.snapTo(1f)
+            shiftY.snapTo(0f)
+        } else {
+            alpha.animateTo(1f, tween(VaultXMotion.SMALL_MS, easing = FastOutSlowInEasing))
+        }
+    }
+    LaunchedEffect(systemMotion.reduceMotion) {
+        if (!systemMotion.reduceMotion) {
+            shiftY.animateTo(0f, spring(dampingRatio = 0.86f, stiffness = Spring.StiffnessMediumLow))
+        }
+    }
     ModalBottomSheet(
         onDismissRequest = onDismissRequest,
         containerColor = VXColors.surface,
@@ -796,11 +834,17 @@ fun GlassBottomSheet(
         scrimColor = VXColors.scrim
     ) {
         ProtectDialogWindow(flagSecureEnabled)
-        content()
+        Column(
+            modifier = Modifier.graphicsLayer {
+                this.alpha = alpha.value
+                this.translationY = shiftY.value
+            },
+            content = content
+        )
     }
 }
 
-/** Full-screen or centered frosted glass dialog that always applies FLAG_SECURE protection when enabled. */
+/** Full-screen or centered frosted glass dialog with smooth entrance & frame-0 FLAG_SECURE protection. */
 @Composable
 fun GlassDialog(
     onDismissRequest: () -> Unit,
@@ -808,16 +852,40 @@ fun GlassDialog(
     fullScreen: Boolean = true,
     content: @Composable () -> Unit
 ) {
+    val systemMotion = LocalSystemMotionState.current
+    val alpha = remember { Animatable(if (systemMotion.reduceMotion) 1f else 0f) }
+    val scale = remember { Animatable(if (systemMotion.reduceMotion || fullScreen) 1f else 0.94f) }
+    LaunchedEffect(systemMotion.reduceMotion) {
+        if (systemMotion.reduceMotion) {
+            alpha.snapTo(1f)
+            scale.snapTo(1f)
+        } else {
+            alpha.animateTo(1f, tween(VaultXMotion.SMALL_MS, easing = FastOutSlowInEasing))
+        }
+    }
+    LaunchedEffect(systemMotion.reduceMotion) {
+        if (!systemMotion.reduceMotion && !fullScreen) {
+            scale.animateTo(1f, spring(dampingRatio = 0.84f, stiffness = Spring.StiffnessMedium))
+        }
+    }
     Dialog(
         onDismissRequest = onDismissRequest,
         properties = DialogProperties(usePlatformDefaultWidth = !fullScreen)
     ) {
         ProtectDialogWindow(flagSecureEnabled)
-        if (fullScreen) {
-            GlassAmbientBackdrop(content = content)
-        } else {
-            GlassCard(cornerRadius = 24.dp) {
-                content()
+        Box(
+            modifier = Modifier.graphicsLayer {
+                this.alpha = alpha.value
+                this.scaleX = scale.value
+                this.scaleY = scale.value
+            }
+        ) {
+            if (fullScreen) {
+                GlassAmbientBackdrop(content = content)
+            } else {
+                GlassCard(cornerRadius = 24.dp) {
+                    content()
+                }
             }
         }
     }

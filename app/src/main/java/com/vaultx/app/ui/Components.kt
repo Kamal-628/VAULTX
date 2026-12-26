@@ -2,6 +2,8 @@ package com.vaultx.app.ui
 
 import android.graphics.Bitmap
 import android.net.Uri
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -169,34 +171,55 @@ fun StoredFileThumbnail(
     contentScale: ContentScale = ContentScale.Crop
 ) {
     val visual = categoryVisual(category)
-    val bitmap by produceState<Bitmap?>(initialValue = null, key1 = file?.id) {
-        value = if (file != null) runCatching { repository.thumbnail(file) }.getOrNull() else null
+    val result by produceState<Pair<Boolean, Bitmap?>>(initialValue = (file == null) to null, key1 = file?.id) {
+        value = if (file != null) {
+            true to runCatching { repository.thumbnail(file) }.getOrNull()
+        } else {
+            true to null
+        }
     }
+    val (done, bitmap) = result
 
     Box(
         modifier = modifier
             .background(Brush.linearGradient(listOf(visual.gradientStart, visual.gradientEnd))),
         contentAlignment = Alignment.Center
     ) {
-        if (bitmap != null) {
-            Image(
-                bitmap = bitmap!!.asImageBitmap(),
-                contentDescription = null,
-                modifier = Modifier.fillMaxSize(),
-                contentScale = contentScale
-            )
-        } else {
-            val icon = when (file?.mime) {
-                "application/pdf" -> Icons.Rounded.PictureAsPdf
-                "image/jpeg", "image/png", "image/webp" -> Icons.Rounded.Image
-                else -> visual.icon
+        Crossfade(
+            targetState = when {
+                bitmap != null -> 2
+                !done -> 1
+                else -> 0
+            },
+            animationSpec = tween(VaultXMotion.SMALL_MS),
+            label = "StoredThumbCrossfade"
+        ) { state ->
+            when (state) {
+                2 -> bitmap?.let { bmp ->
+                    Image(
+                        bitmap = bmp.asImageBitmap(),
+                        contentDescription = null,
+                        modifier = Modifier.fillMaxSize(),
+                        contentScale = contentScale
+                    )
+                }
+                1 -> ShimmerPlaceholder(modifier = Modifier.fillMaxSize(), shape = RoundedCornerShape(0.dp))
+                else -> {
+                    val icon = when (file?.mime) {
+                        "application/pdf" -> Icons.Rounded.PictureAsPdf
+                        "image/jpeg", "image/png", "image/webp" -> Icons.Rounded.Image
+                        else -> visual.icon
+                    }
+                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = icon,
+                            contentDescription = null,
+                            tint = visual.tint.copy(alpha = 0.55f),
+                            modifier = Modifier.size(32.dp)
+                        )
+                    }
+                }
             }
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = visual.tint.copy(alpha = 0.55f),
-                modifier = Modifier.size(32.dp)
-            )
         }
     }
 }
@@ -219,24 +242,34 @@ fun UriPreviewThumbnail(
         contentAlignment = Alignment.Center
     ) {
         val (done, bmp) = result
-        when {
-            bmp != null -> Image(
-                bitmap = bmp.asImageBitmap(),
-                contentDescription = null,
-                modifier = Modifier.fillMaxSize(),
-                contentScale = contentScale
-            )
-            !done -> CircularProgressIndicator(
-                modifier = Modifier.size(22.dp),
-                strokeWidth = 2.dp,
-                color = AccentBlue
-            )
-            else -> Icon(
-                imageVector = Icons.Rounded.Description,
-                contentDescription = null,
-                tint = TextMuted,
-                modifier = Modifier.size(28.dp)
-            )
+        Crossfade(
+            targetState = when {
+                bmp != null -> 2
+                !done -> 1
+                else -> 0
+            },
+            animationSpec = tween(VaultXMotion.SMALL_MS),
+            label = "UriPreviewCrossfade"
+        ) { state ->
+            when (state) {
+                2 -> bmp?.let {
+                    Image(
+                        bitmap = it.asImageBitmap(),
+                        contentDescription = null,
+                        modifier = Modifier.fillMaxSize(),
+                        contentScale = contentScale
+                    )
+                }
+                1 -> ShimmerPlaceholder(modifier = Modifier.fillMaxSize(), shape = RoundedCornerShape(14.dp))
+                else -> Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Rounded.Description,
+                        contentDescription = null,
+                        tint = TextMuted,
+                        modifier = Modifier.size(28.dp)
+                    )
+                }
+            }
         }
     }
 }
@@ -328,13 +361,12 @@ fun DocumentCardRow(
                 )
             }
 
-            IconButton(onClick = onToggleFavorite) {
-                Icon(
-                    imageVector = if (item.document.isFavorite) Icons.Rounded.Star else Icons.Rounded.StarOutline,
-                    contentDescription = "Toggle favorite",
-                    tint = if (item.document.isFavorite) AccentAmber else TextMuted
-                )
-            }
+            AnimatedFavoriteIconButton(
+                isFavorite = item.document.isFavorite,
+                onClick = onToggleFavorite,
+                activeTint = AccentAmber,
+                inactiveTint = TextMuted
+            )
         }
     }
 }
@@ -358,18 +390,20 @@ fun EmptyOrganizerCard(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Surface(
-                shape = CircleShape,
-                color = AccentBlue.copy(alpha = 0.15f),
-                modifier = Modifier.size(60.dp)
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = Icons.Rounded.AccountBalanceWallet,
-                        contentDescription = null,
-                        tint = AccentBlue,
-                        modifier = Modifier.size(28.dp)
-                    )
+            EmptyStateFloat {
+                Surface(
+                    shape = CircleShape,
+                    color = AccentBlue.copy(alpha = 0.15f),
+                    modifier = Modifier.size(60.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Rounded.AccountBalanceWallet,
+                            contentDescription = null,
+                            tint = AccentBlue,
+                            modifier = Modifier.size(28.dp)
+                        )
+                    }
                 }
             }
             Text(

@@ -2,6 +2,35 @@
 
 All notable changes to **VAULTX** are documented here.
 
+## [1.1.0] — 2026-12-26
+
+UI motion polish and bottom-tab transition stability release (`versionCode = 4`, `versionName = "1.1.0"`). Preserves all `v1.0.1` wallet crash fixes and security hardening.
+
+### UI Motion & Stability
+- **Smooth bottom-tab navigation:** Switched top-level navigation to a single smooth crossfade with `SizeTransform = null` and `Modifier.fillMaxSize()`, preserved per-tab scroll/saveable state with `rememberSaveableStateHolder`, and simplified `GlassNavigationBar` to one non-bouncy `tween` transition.
+- **Fixed `AnimatedContent` transition jitter:** Fixed `VaultXApp` branching on live `tab`/`selectedCategory` instead of the slot's `key` (which previously caused outgoing and incoming slots to render two copies of the destination screen sliding past each other), added `contentKey = { it }`, and gated Home's staggered `MotionEntrance` to run once on first entry rather than replaying on every tab switch.
+- **Loading spinner & progress animations:** Added an inline spinner/label crossfade on `GlassButton` (used during real async wallet card saves) and smooth animated pill `LinearProgressIndicator` for file encryption migration in Settings.
+- **Skeleton & shimmer loading:** Added `ShimmerPlaceholder` with `Crossfade` for genuine asynchronous thumbnail and document preview decoding (`StoredFileThumbnail`, `UriPreviewThumbnail`, `DocumentDetailScreen`).
+- **Motion & microinteractions:** Added shared `MotionSystem.kt` primitives — `AnimatedFavoriteIconButton` (spring bounce + haptic tick), `AnimatedCopyIconButton` (`ContentCopy` → green `Check` confirmation without storing clipboard values), `VaultExpandableSection` (collapsible Password History with rotating chevron), `EmptyStateFloat` on non-sensitive empty-state icons, smooth `GlassDialog` / `GlassBottomSheet` entrance animations (preserving frame-0 `FLAG_SECURE`), and status icons in Snackbars.
+- **Reduce Motion & efficiency:** Centralized `SystemMotionState` in `LocalSystemMotionState` (one root receiver/observer instead of per-widget duplicates); animations, shimmer, and ambient floats automatically pause/disable under Android Reduce Motion (`ANIMATOR_DURATION_SCALE <= 0`) and Battery Saver.
+
+### Release Engineering
+- Bumped `versionCode = 4` and `versionName = "1.1.0"`.
+- Fixed `ModifierParameter` lint warnings in `MotionSystem.kt` and `HomeScreen.kt`.
+- Added `MotionSystemTests.kt` (`104/104` unit tests passing, `0` lint errors / `27` warnings).
+
+## [1.0.1] — 2026-12-25
+
+Patch release (`versionCode = 3`, `versionName = "1.0.1"`) fixing the intermittent crash when saving a bank card in the Card Wallet (`IllegalStateException: Password vault is locked.`).
+
+### Fixes
+- Closed `WalletCardEditorDialog` and the card detail sheet whenever the vault locks.
+- Marked `authSession` as authenticated (`AuthMethod.MASTER_PASSWORD`) on master-password vault create/unlock so brief app switches respect the configured auto-lock timeout.
+- Guarded `PasswordVaultRepository` mutations with `stateLock` + `sessionGeneration` and encrypted with a private key copy zeroed in `finally`.
+- Added `try/catch` error handling around card/password/TOTP save/delete/favorite coroutines and a `saving` guard inside `WalletCardEditorDialog`.
+- Handled `SyncFailedException` as best-effort in `AtomicFileWriter` while preserving `.tmp`/`.bak.tmp` atomic swaps and rethrowing other I/O errors.
+- Included remote security commit `91b43a8` removing the GCP project ID and debug OAuth client ID from source.
+
 ## [1.0.0] — 2026-12-24
 
 Final production release (`versionCode = 2`, `versionName = "1.0.0"`), incorporating all security hardening phases while preserving full backward compatibility with `v0.2.0` databases, encrypted vaults, passkeys, and `.vaultx` backup archives.

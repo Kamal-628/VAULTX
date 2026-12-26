@@ -83,7 +83,8 @@ fun HomeScreen(
     onOpenCategory: (String) -> Unit,
     onPickGallery: () -> Unit,
     onPickFiles: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    playEntrance: Boolean = true
 ) {
     val colors = VXColors
     val countsByCategory = remember(allDocuments) {
@@ -155,71 +156,81 @@ fun HomeScreen(
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        GlassCategoryTile(
-                            label = "Documents",
-                            subtitle = "All categories",
-                            count = allDocuments.size,
-                            icon = Icons.Rounded.Folder,
-                            badgeColor = colors.accentViolet,
-                            onClick = onOpenDocsCategories,
-                            modifier = Modifier.weight(1f)
-                        )
-                        GlassCategoryTile(
-                            label = "Favorites",
-                            subtitle = "Pinned IDs",
-                            count = favorites.size,
-                            icon = Icons.Rounded.Star,
-                            badgeColor = colors.accentAmber,
-                            onClick = onSeeAllFavorites,
-                            modifier = Modifier.weight(1f)
-                        )
+                        MotionEntrance(index = 0, animateEntrance = playEntrance, modifier = Modifier.weight(1f)) {
+                            GlassCategoryTile(
+                                label = "Documents",
+                                subtitle = "All categories",
+                                count = allDocuments.size,
+                                icon = Icons.Rounded.Folder,
+                                badgeColor = colors.accentViolet,
+                                onClick = onOpenDocsCategories,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                        MotionEntrance(index = 1, animateEntrance = playEntrance, modifier = Modifier.weight(1f)) {
+                            GlassCategoryTile(
+                                label = "Favorites",
+                                subtitle = "Pinned IDs",
+                                count = favorites.size,
+                                icon = Icons.Rounded.Star,
+                                badgeColor = colors.accentAmber,
+                                onClick = onSeeAllFavorites,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
                     }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        GlassCategoryTile(
-                            label = "Wallet Cards",
-                            subtitle = "Reference cards",
-                            count = walletCardCount,
-                            icon = Icons.Rounded.CreditCard,
-                            badgeColor = colors.accentTeal,
-                            onClick = onOpenWallet,
-                            modifier = Modifier.weight(1f)
-                        )
-                        GlassCategoryTile(
-                            label = "Passwords",
-                            subtitle = "Encrypted vault",
-                            count = passwordCount,
-                            icon = Icons.Rounded.Key,
-                            badgeColor = colors.accentBlue,
-                            onClick = onOpenPasswords,
-                            modifier = Modifier.weight(1f)
-                        )
+                        MotionEntrance(index = 2, animateEntrance = playEntrance, modifier = Modifier.weight(1f)) {
+                            GlassCategoryTile(
+                                label = "Wallet Cards",
+                                subtitle = "Reference cards",
+                                count = walletCardCount,
+                                icon = Icons.Rounded.CreditCard,
+                                badgeColor = colors.accentTeal,
+                                onClick = onOpenWallet,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                        MotionEntrance(index = 3, animateEntrance = playEntrance, modifier = Modifier.weight(1f)) {
+                            GlassCategoryTile(
+                                label = "Passwords",
+                                subtitle = "Encrypted vault",
+                                count = passwordCount,
+                                icon = Icons.Rounded.Key,
+                                badgeColor = colors.accentBlue,
+                                onClick = onOpenPasswords,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
                     }
                 }
             }
 
             // Compact glass status badges row
             item {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    GlassStatusBadge(
-                        label = readableSize(totalBytes),
-                        tint = colors.accentVioletSoft,
-                        icon = Icons.Rounded.Storage
-                    )
-                    GlassStatusBadge(
-                        label = if (encryptionEnabled) "Privacy Mode ON" else "App-private",
-                        tint = if (encryptionEnabled) colors.accentMint else colors.textMuted,
-                        icon = Icons.Rounded.Shield
-                    )
-                    GlassStatusBadge(
-                        label = if (appLockEnabled) "App Lock ON" else "Offline-first",
-                        tint = if (appLockEnabled) colors.accentBlue else colors.accentMint,
-                        icon = Icons.Rounded.Lock
-                    )
+                MotionEntrance(index = 4, animateEntrance = playEntrance) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        GlassStatusBadge(
+                            label = readableSize(totalBytes),
+                            tint = colors.accentVioletSoft,
+                            icon = Icons.Rounded.Storage
+                        )
+                        GlassStatusBadge(
+                            label = if (encryptionEnabled) "Privacy Mode ON" else "App-private",
+                            tint = if (encryptionEnabled) colors.accentMint else colors.textMuted,
+                            icon = Icons.Rounded.Shield
+                        )
+                        GlassStatusBadge(
+                            label = if (appLockEnabled) "App Lock ON" else "Offline-first",
+                            tint = if (appLockEnabled) colors.accentBlue else colors.accentMint,
+                            icon = Icons.Rounded.Lock
+                        )
+                    }
                 }
             }
 
@@ -237,27 +248,29 @@ fun HomeScreen(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(64.dp)
-                                    .clip(CircleShape)
-                                    .background(
-                                        Brush.linearGradient(
-                                            listOf(
-                                                colors.accentViolet.copy(alpha = 0.28f),
-                                                colors.accentBlue.copy(alpha = 0.20f)
+                            EmptyStateFloat {
+                                Box(
+                                    modifier = Modifier
+                                        .size(64.dp)
+                                        .clip(CircleShape)
+                                        .background(
+                                            Brush.linearGradient(
+                                                listOf(
+                                                    colors.accentViolet.copy(alpha = 0.28f),
+                                                    colors.accentBlue.copy(alpha = 0.20f)
+                                                )
                                             )
                                         )
+                                        .border(0.9.dp, colors.accentViolet.copy(alpha = 0.4f), CircleShape),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.FolderOpen,
+                                        contentDescription = null,
+                                        tint = colors.accentVioletSoft,
+                                        modifier = Modifier.size(30.dp)
                                     )
-                                    .border(0.9.dp, colors.accentViolet.copy(alpha = 0.4f), CircleShape),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.FolderOpen,
-                                    contentDescription = null,
-                                    tint = colors.accentVioletSoft,
-                                    modifier = Modifier.size(30.dp)
-                                )
+                                }
                             }
                             Text(
                                 text = "Build your smart wallet",

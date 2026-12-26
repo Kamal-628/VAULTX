@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
@@ -180,13 +181,12 @@ fun DocumentDetailDialog(
                             maxLines = 1
                         )
                     }
-                    IconButton(onClick = onToggleFavorite) {
-                        Icon(
-                            imageVector = if (item.document.isFavorite) Icons.Rounded.Star else Icons.Rounded.StarOutline,
-                            contentDescription = "Favorite",
-                            tint = if (item.document.isFavorite) AccentAmber else TextMuted
-                        )
-                    }
+                    AnimatedFavoriteIconButton(
+                        isFavorite = item.document.isFavorite,
+                        onClick = onToggleFavorite,
+                        activeTint = AccentAmber,
+                        inactiveTint = TextMuted
+                    )
                     if (sharing) {
                         Box(modifier = Modifier.size(48.dp), contentAlignment = Alignment.Center) {
                             CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = AccentBlue)
@@ -587,39 +587,53 @@ private fun InlinePageViewer(
             .clickable(enabled = bmp != null, onClick = onOpenFullscreen),
         contentAlignment = Alignment.Center
     ) {
-        when {
-            bmp != null -> {
-                Image(
-                    bitmap = bmp.asImageBitmap(),
-                    contentDescription = null,
-                    modifier = Modifier.fillMaxSize().padding(8.dp),
-                    contentScale = ContentScale.Fit
-                )
-                Surface(
-                    shape = CircleShape,
-                    color = Color(0xCC0D1119),
-                    modifier = Modifier
-                        .align(Alignment.BottomEnd)
-                        .padding(12.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        Icon(Icons.Rounded.Fullscreen, contentDescription = null, tint = Color(0xFF8ABFFF), modifier = Modifier.size(16.dp))
-                        Text("Zoom", style = MaterialTheme.typography.labelMedium, color = Color.White)
+        Crossfade(
+            targetState = when {
+                bmp != null -> 2
+                !loaded -> 1
+                else -> 0
+            },
+            animationSpec = tween(VaultXMotion.SMALL_MS),
+            label = "DocumentPreviewCrossfade"
+        ) { mode ->
+            when (mode) {
+                2 -> bmp?.let { decoded ->
+                    Box(modifier = Modifier.fillMaxSize()) {
+                        Image(
+                            bitmap = decoded.asImageBitmap(),
+                            contentDescription = null,
+                            modifier = Modifier.fillMaxSize().padding(8.dp),
+                            contentScale = ContentScale.Fit
+                        )
+                        Surface(
+                            shape = CircleShape,
+                            color = Color(0xCC0D1119),
+                            modifier = Modifier
+                                .align(Alignment.BottomEnd)
+                                .padding(12.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(Icons.Rounded.Fullscreen, contentDescription = null, tint = Color(0xFF8ABFFF), modifier = Modifier.size(16.dp))
+                                Text("Zoom", style = MaterialTheme.typography.labelMedium, color = Color.White)
+                            }
+                        }
                     }
                 }
+                1 -> ShimmerPlaceholder(modifier = Modifier.fillMaxSize(), shape = RoundedCornerShape(20.dp))
+                else -> Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Text(
+                        text = error ?: "Preview unavailable",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = DangerRed,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.padding(24.dp)
+                    )
+                }
             }
-            !loaded -> CircularProgressIndicator(color = AccentBlue)
-            else -> Text(
-                text = error ?: "Preview unavailable",
-                style = MaterialTheme.typography.bodyMedium,
-                color = DangerRed,
-                textAlign = TextAlign.Center,
-                modifier = Modifier.padding(24.dp)
-            )
         }
     }
 }

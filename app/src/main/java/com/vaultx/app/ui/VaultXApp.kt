@@ -26,7 +26,9 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.CreditCard
+import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Key
@@ -47,6 +49,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -54,6 +57,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -253,6 +257,8 @@ fun VaultXApp(
         var celebrationTriggerId by remember { mutableStateOf(0L) }
         var prevDocCount by remember { mutableIntStateOf(-1) }
         val systemMotion = rememberSystemMotionState()
+        val tabStateHolder = rememberSaveableStateHolder()
+        var homeEntrancePlayed by rememberSaveable { mutableStateOf(false) }
         val allowDecorative = MotionPolicy.shouldRunDecorativeEffects(
             effectsEnabled = state.settings.animationsEnabled,
             batterySaverActive = systemMotion.batterySaverActive,
@@ -328,6 +334,7 @@ fun VaultXApp(
             openDocumentId = id
         }
 
+        CompositionLocalProvider(LocalSystemMotionState provides systemMotion) {
         GlassAmbientBackdrop {
         Box(modifier = Modifier.fillMaxSize()) {
         Scaffold(
@@ -336,11 +343,28 @@ fun VaultXApp(
                 SnackbarHost(snackbarHostState) { data ->
                     val isError = state.message?.isError == true
                     Snackbar(
-                        snackbarData = data,
                         containerColor = if (isError) MaterialTheme.colorScheme.errorContainer else colors.surface,
                         contentColor = if (isError) MaterialTheme.colorScheme.onErrorContainer else colors.textPrimary,
-                        shape = RoundedCornerShape(12.dp)
-                    )
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(
+                                imageVector = if (isError) Icons.Rounded.ErrorOutline else Icons.Rounded.CheckCircle,
+                                contentDescription = null,
+                                tint = if (isError) MaterialTheme.colorScheme.error else colors.accentMint,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = data.visuals.message,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = if (isError) MaterialTheme.colorScheme.onErrorContainer else colors.textPrimary
+                            )
+                        }
+                    }
                 }
             },
             bottomBar = {
@@ -367,20 +391,34 @@ fun VaultXApp(
                     )
                 }
 
-                val routeKey = selectedCategory ?: "tab_$tab"
+                val routeKey = selectedCategory?.let { "cat:$it" } ?: "tab_$tab"
+                fun routeOrder(key: String): Int = when {
+                    key.startsWith("tab_") -> key.removePrefix("tab_").toIntOrNull() ?: 0
+                    else -> 100 // Category drills forward from Documents tab
+                }
                 AnimatedContent(
                     targetState = routeKey,
+                    modifier = Modifier.fillMaxSize(),
+                    contentKey = { it },
                     transitionSpec = {
-                        androidx.compose.animation.core.tween<Float>(VaultXMotion.SCREEN_MS).let { spec ->
-                            fadeIn(spec) togetherWith fadeOut(spec)
-                        }
+                        val forward = VaultXMotionSpecs.navigationDirection(
+                            fromIndex = routeOrder(initialState),
+                            toIndex = routeOrder(targetState)
+                        ) >= 0
+                        VaultXMotionSpecs.routeTransition(
+                            forward = forward,
+                            reduceMotion = systemMotion.reduceMotion
+                        )
                     },
                     label = "MainNavigation"
                 ) { key ->
+                    tabStateHolder.SaveableStateProvider(key) {
                     when {
-                        selectedCategory != null && key == selectedCategory -> {
-                            val cat = selectedCategory!!
-                            val catDocs = state.documents.filter { it.document.category == cat }
+                        key.startsWith("cat:") -> {
+                            val cat = key.removePrefix("cat:")
+                            val catDocs = remember(state.documents, cat) {
+                                state.documents.filter { it.document.category == cat }
+                            }
                             CategoryScreen(
                                 category = cat,
                                 items = catDocs,
@@ -394,30 +432,39 @@ fun VaultXApp(
                                 onPickFiles = { launchFiles(cat) }
                             )
                         }
-                        tab == 0 -> HomeScreen(
-                            allDocuments = state.documents,
-                            recents = state.recents.take(10),
-                            favorites = state.favorites,
-                            passwordCount = pwPayload.entries.count { !it.isDeleted },
-                            walletCardCount = pwPayload.walletCards.size,
-                            totalBytes = state.totalBytes,
-                            encryptionEnabled = state.settings.encryptionEnabled,
-                            appLockEnabled = state.settings.appLockEnabled && state.hasPin,
-                            repository = repo,
-                            onOpenSearch = { showSearch = true },
-                            onOpenSettings = { showSettings = true },
-                            onOpenImport = { showImportSheet = true },
-                            onOpenWallet = { tab = 1 },
-                            onOpenPasswords = { tab = 2 },
-                            onOpenDocsCategories = { tab = 3; docsSubTab = 0 },
-                            onSeeAllRecents = { tab = 3; docsSubTab = 2 },
-                            onSeeAllFavorites = { tab = 3; docsSubTab = 1 },
-                            onOpenDocument = openDocument,
-                            onOpenCategory = { selectedCategory = it },
-                            onPickGallery = { launchGallery(null) },
-                            onPickFiles = { launchFiles(null) }
-                        )
-                        tab == 1 -> {
+                        key == "tab_0" -> {
+                            val playHomeEntrance = !homeEntrancePlayed
+                            LaunchedEffect(Unit) {
+                                if (!homeEntrancePlayed) {
+                                    homeEntrancePlayed = true
+                                }
+                            }
+                            HomeScreen(
+                                allDocuments = state.documents,
+                                recents = state.recents.take(10),
+                                favorites = state.favorites,
+                                passwordCount = pwPayload.entries.count { !it.isDeleted },
+                                walletCardCount = pwPayload.walletCards.size,
+                                totalBytes = state.totalBytes,
+                                encryptionEnabled = state.settings.encryptionEnabled,
+                                appLockEnabled = state.settings.appLockEnabled && state.hasPin,
+                                repository = repo,
+                                onOpenSearch = { showSearch = true },
+                                onOpenSettings = { showSettings = true },
+                                onOpenImport = { showImportSheet = true },
+                                onOpenWallet = { tab = 1 },
+                                onOpenPasswords = { tab = 2 },
+                                onOpenDocsCategories = { tab = 3; docsSubTab = 0 },
+                                onSeeAllRecents = { tab = 3; docsSubTab = 2 },
+                                onSeeAllFavorites = { tab = 3; docsSubTab = 1 },
+                                onOpenDocument = openDocument,
+                                onOpenCategory = { selectedCategory = it },
+                                onPickGallery = { launchGallery(null) },
+                                onPickFiles = { launchFiles(null) },
+                                playEntrance = playHomeEntrance
+                            )
+                        }
+                        key == "tab_1" -> {
                             val bioOk = canUseBiometric() && state.settings.biometricEnabled
                             val sessionOk = authSessionState.isAuthenticated
                             if (state.settings.walletLockEnabled && !sessionOk) {
@@ -515,7 +562,7 @@ fun VaultXApp(
                                 )
                             }
                         }
-                        tab == 2 -> {
+                        key == "tab_2" -> {
                             val bioOk = canUseBiometric() && state.settings.biometricEnabled
                             val sessionOk = authSessionState.isAuthenticated
                             if (state.settings.passwordsLockEnabled && !sessionOk) {
@@ -614,9 +661,13 @@ fun VaultXApp(
                             }
                             AnimatedContent(
                                 targetState = docsSubTab,
+                                modifier = Modifier.fillMaxSize(),
+                                contentKey = { it },
                                 transitionSpec = {
-                                    fadeIn(androidx.compose.animation.core.tween(VaultXMotion.SMALL_MS)) togetherWith
-                                        fadeOut(androidx.compose.animation.core.tween(120))
+                                    VaultXMotionSpecs.subTabTransition(
+                                        forward = targetState >= initialState,
+                                        reduceMotion = systemMotion.reduceMotion
+                                    )
                                 },
                                 label = "DocumentsSubTab"
                             ) { subTab ->
@@ -700,6 +751,7 @@ fun VaultXApp(
                             }
                         }
                     }
+                    } // SaveableStateProvider
                 }
             }
         }
@@ -923,5 +975,6 @@ fun VaultXApp(
         )
         } // root Box
         } // GlassAmbientBackdrop
+        } // CompositionLocalProvider
     }
 }

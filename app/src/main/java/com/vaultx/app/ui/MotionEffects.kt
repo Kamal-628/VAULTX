@@ -17,6 +17,7 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -61,6 +62,9 @@ data class SystemMotionState(
     val batterySaverActive: Boolean = false,
     val reduceMotion: Boolean = false
 )
+
+/** Process-wide composition local populated once at the app root to avoid duplicate receivers. */
+val LocalSystemMotionState = staticCompositionLocalOf { SystemMotionState() }
 
 @Composable
 fun rememberSystemMotionState(): SystemMotionState {
