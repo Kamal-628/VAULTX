@@ -104,7 +104,7 @@ Get the latest signed production Android APK from **[GitHub Releases (`v1.1.0`)]
 | Android 14+ Passkeys (`CredentialProviderService`) | **Implemented (native apps only)** | Device-bound ES256 (`AndroidKeyStore`, API 34+); **browser web-origin passkeys disabled** (`EMPTY_ALLOWLIST`) |
 | Background auto-backup (WorkManager) | **Not implemented** | Preference toggle persists; scheduled background execution is not yet implemented |
 | Verified browser passkey allowlist | **Disabled** | Official vendor signing certificates are not yet pinned (`VERIFIED_BROWSERS` empty) |
-| Release signing (GitHub APK) | **Completed** | `v2 + v3` signing enabled (`v1 = false`, RSA 4096-bit); signed `v1.0.0` APK published on GitHub Releases & tested on device |
+| Release signing (GitHub APK) | **Completed** | `v2 + v3` signing enabled (`v1 = false`, RSA 4096-bit); signed `v1.1.0` APK published on GitHub Releases & tested on device |
 | Independent third-party security audit | **Not completed** | Internal audits & automated unit tests only — no external certification |
 
 ---
@@ -119,7 +119,7 @@ Get the latest signed production Android APK from **[GitHub Releases (`v1.1.0`)]
 ./gradlew -p passkey-tester clean testDebugUnitTest assembleDebug --no-daemon
 ```
 
-**Latest verification results (`v1.0.0`):**
+**Verification results (last full run, `v1.0.0`):**
 - **Unit tests:** `98 / 98` passed (`0` failures, `0` errors, `0` skipped) across 16 suites.
 - **Android Lint:** `0` errors, `27` warnings (`[ExifInterface]` eliminated; `lintVitalRelease` passed).
 - **Debug APK:** Built cleanly (`app/build/outputs/apk/debug/app-debug.apk`, `62M`, `com.vaultx.app`).
@@ -221,5 +221,5 @@ Third-party attributions and important distinctions (including Apache 2.0 librar
 ---
 
 ## Package
-- **Main app:** `com.vaultx.app` (`versionName = 1.0.0`, `versionCode = 2`, `minSdk = 26`, `targetSdk = 35`)
+- **Main app:** `com.vaultx.app` (`versionName = 1.1.0`, `versionCode = 4`, `minSdk = 26`, `targetSdk = 35`)
 - **Passkey Tester:** `com.vaultx.passkeytester` (`versionName = 1.0.0`, standalone)
