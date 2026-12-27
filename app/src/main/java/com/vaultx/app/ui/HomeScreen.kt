@@ -162,7 +162,7 @@ fun HomeScreen(
                                 subtitle = "All categories",
                                 count = allDocuments.size,
                                 icon = Icons.Rounded.Folder,
-                                badgeColor = colors.accentViolet,
+                                badgeColor = colors.accentVioletSolid,
                                 onClick = onOpenDocsCategories,
                                 modifier = Modifier.fillMaxWidth()
                             )

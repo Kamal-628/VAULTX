@@ -406,34 +406,41 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
             val result = withContext(Dispatchers.Default) {
                 pinManager.verify(pin.toCharArray())
             }
-            when (result) {
-                is PinVerifyResult.Success -> {
-                    onSuccess()
-                    mutable.update {
-                        it.copy(authBusy = false, isLocked = false, authError = null, lockoutRemainingMs = 0L)
+            try {
+                when (result) {
+                    is PinVerifyResult.Success -> {
+                        try {
+                            onSuccess()
+                        } finally {
+                            mutable.update {
+                                it.copy(authBusy = false, isLocked = false, authError = null, lockoutRemainingMs = 0L)
+                            }
+                        }
+                    }
+                    is PinVerifyResult.Invalid -> mutable.update {
+                        it.copy(
+                            authBusy = false,
+                            lockoutRemainingMs = result.lockoutMs,
+                            authError = formatPinVerifyError(result)
+                        )
+                    }
+                    is PinVerifyResult.LockedOut -> mutable.update {
+                        it.copy(
+                            authBusy = false,
+                            lockoutRemainingMs = result.remainingMs,
+                            authError = formatPinVerifyError(result)
+                        )
+                    }
+                    is PinVerifyResult.StorageUnavailable -> mutable.update {
+                        it.copy(
+                            authBusy = false,
+                            appLockStorageUnavailable = true,
+                            authError = formatPinVerifyError(result)
+                        )
                     }
                 }
-                is PinVerifyResult.Invalid -> mutable.update {
-                    it.copy(
-                        authBusy = false,
-                        lockoutRemainingMs = result.lockoutMs,
-                        authError = formatPinVerifyError(result)
-                    )
-                }
-                is PinVerifyResult.LockedOut -> mutable.update {
-                    it.copy(
-                        authBusy = false,
-                        lockoutRemainingMs = result.remainingMs,
-                        authError = formatPinVerifyError(result)
-                    )
-                }
-                is PinVerifyResult.StorageUnavailable -> mutable.update {
-                    it.copy(
-                        authBusy = false,
-                        appLockStorageUnavailable = true,
-                        authError = formatPinVerifyError(result)
-                    )
-                }
+            } finally {
+                mutable.update { if (it.authBusy) it.copy(authBusy = false) else it }
             }
         }
     }

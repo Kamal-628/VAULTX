@@ -357,7 +357,7 @@ fun GlassButton(
     val bgBrush = when {
         !enabled && !loading -> SolidColor(colors.cardElevated.copy(alpha = 0.55f))
         destructive -> Brush.horizontalGradient(listOf(colors.dangerRed, Color(0xFFDC2626)))
-        primary -> Brush.horizontalGradient(listOf(colors.accentViolet, colors.accentBlue))
+        primary -> Brush.horizontalGradient(listOf(colors.accentVioletSolid, colors.accentBlue))
         else -> Brush.verticalGradient(listOf(colors.glassFillTop, colors.glassFillBottom))
     }
     val fg = when {

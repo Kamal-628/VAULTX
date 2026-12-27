@@ -285,6 +285,9 @@ class DriveBackupManager(
         val bundleSummary = bundle.summary()
         val skippedReasons = mutableListOf<String>()
         val failedReasons = mutableListOf<String>()
+        if (bundle.truncatedMetadataFields > 0) {
+            skippedReasons += "${bundle.truncatedMetadataFields} over-long metadata field(s) (title, note, or filename) were truncated to safe limits"
+        }
 
         // 1–3. Share VaultRepository's importLock so tidy(), imports, and migrations cannot race restore.
         val docsDir = File(context.applicationContext.noBackupFilesDir, "vault_docs").apply { mkdirs() }
@@ -623,6 +626,7 @@ class DriveBackupManager(
             var collidingFiles = 0
             var collidingStorageNames = 0
             val acceptedFiles = mutableListOf<BackupDocumentFileBlob>()
+            val acceptedStorageNames = mutableSetOf<String>()
             val docsWithAnyFileInBundle = mutableSetOf<String>()
             val docsWithAcceptedFile = mutableSetOf<String>()
 
@@ -633,6 +637,7 @@ class DriveBackupManager(
                 when {
                     blob.meta.id in existingFileIds -> collidingFiles++
                     blob.meta.storageName in existingStorageNames -> collidingStorageNames++
+                    !acceptedStorageNames.add(blob.meta.storageName) -> collidingStorageNames++
                     else -> {
                         acceptedFiles += blob
                         docsWithAcceptedFile += docId

@@ -50,7 +50,8 @@ data class BackupBundle(
     val passwordPayload: PasswordVaultPayload = PasswordVaultPayload(),
     val documents: List<VaultDocument> = emptyList(),
     val documentFiles: List<BackupDocumentFileBlob> = emptyList(),
-    val preferences: BackupPreferences? = null
+    val preferences: BackupPreferences? = null,
+    val truncatedMetadataFields: Int = 0
 ) {
     fun summary(): BackupContentsSummary {
         val active = passwordPayload.entries.filter { !it.isDeleted }
@@ -223,6 +224,7 @@ object BackupArchiveCodec {
 
         val docsArr = obj.optJSONArray("documents") ?: JSONArray()
         val seenDocIds = mutableSetOf<String>()
+        var truncatedFields = 0
         val docs = buildList {
             for (i in 0 until docsArr.length()) {
                 val d = docsArr.getJSONObject(i)
@@ -237,14 +239,16 @@ object BackupArchiveCodec {
                 require(category in DocumentCategories.ALL) {
                     "Unsupported document category in backup archive."
                 }
-                val title = d.getString("title")
-                require(title.length <= MAX_TITLE_LENGTH) {
-                    "Backup document title exceeds maximum allowed length."
-                }
-                val note = d.optString("note")
-                require(note.length <= MAX_NOTE_LENGTH) {
-                    "Backup document note exceeds maximum allowed length."
-                }
+                val rawTitle = d.getString("title")
+                val title = if (rawTitle.length > MAX_TITLE_LENGTH) {
+                    truncatedFields++
+                    rawTitle.take(MAX_TITLE_LENGTH)
+                } else rawTitle
+                val rawNote = d.optString("note")
+                val note = if (rawNote.length > MAX_NOTE_LENGTH) {
+                    truncatedFields++
+                    rawNote.take(MAX_NOTE_LENGTH)
+                } else rawNote
                 add(
                     VaultDocument(
                         id = docId,
@@ -318,10 +322,11 @@ object BackupArchiveCodec {
                     }
                     actualSha
                 }
-                val originalName = f.optString("originalName")
-                require(originalName.length <= MAX_ORIGINAL_NAME_LENGTH) {
-                    "Backup original filename exceeds maximum allowed length."
-                }
+                val rawOriginalName = f.optString("originalName")
+                val originalName = if (rawOriginalName.length > MAX_ORIGINAL_NAME_LENGTH) {
+                    truncatedFields++
+                    rawOriginalName.take(MAX_ORIGINAL_NAME_LENGTH)
+                } else rawOriginalName
                 add(
                     BackupDocumentFileBlob(
                         meta = VaultDocumentFile(
@@ -359,7 +364,8 @@ object BackupArchiveCodec {
             passwordPayload = pwPayload,
             documents = docs,
             documentFiles = files,
-            preferences = prefs
+            preferences = prefs,
+            truncatedMetadataFields = truncatedFields
         )
     }
 }

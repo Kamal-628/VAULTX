@@ -32,6 +32,7 @@ data class VaultXPalette(
     val textMuted: Color,
     val textTertiary: Color,
     val accentViolet: Color,
+    val accentVioletSolid: Color,
     val accentVioletSoft: Color,
     val glassFillTop: Color,
     val glassFillBottom: Color,
@@ -72,6 +73,7 @@ private val DarkPalette = VaultXPalette(
     textMuted = Color(0xFFB2B0C9),
     textTertiary = Color(0xFF9693AD),
     accentViolet = Color(0xFF9D7BFF),
+    accentVioletSolid = Color(0xFF7C3AED),
     accentVioletSoft = Color(0xFFC4B5FD),
     glassFillTop = Color(0xD61D1A2E),
     glassFillBottom = Color(0xC40E0D18),
@@ -112,6 +114,7 @@ private val LightPalette = VaultXPalette(
     textMuted = Color(0xFF57536E),
     textTertiary = Color(0xFF5E5A75),
     accentViolet = Color(0xFF6D28D9),
+    accentVioletSolid = Color(0xFF6D28D9),
     accentVioletSoft = Color(0xFF6D28D9),
     glassFillTop = Color(0xF0FFFFFF),
     glassFillBottom = Color(0xD8F8F7FC),
@@ -158,7 +161,7 @@ val AccentAmber: Color @Composable @ReadOnlyComposable get() = VXColors.accentAm
 val DangerRed: Color @Composable @ReadOnlyComposable get() = VXColors.dangerRed
 
 private val VaultXDarkScheme = darkColorScheme(
-    primary = Color(0xFF7C3AED),
+    primary = DarkPalette.accentVioletSolid,
     onPrimary = Color.White,
     primaryContainer = Color(0xFF2B1C54),
     onPrimaryContainer = Color(0xFFE9D5FF),
@@ -186,7 +189,7 @@ private val VaultXDarkScheme = darkColorScheme(
 )
 
 private val VaultXLightScheme = lightColorScheme(
-    primary = LightPalette.accentViolet,
+    primary = LightPalette.accentVioletSolid,
     onPrimary = Color.White,
     primaryContainer = Color(0xFFEDE9FE),
     onPrimaryContainer = Color(0xFF4C1D95),

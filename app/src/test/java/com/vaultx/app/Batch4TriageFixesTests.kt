@@ -289,22 +289,21 @@ class Batch4TriageFixesTests {
     fun backupArchiveCodecEnforcesDocumentMetadataLengthCaps() {
         val pass = "correct-horse-battery-staple".toCharArray()
         val okBytes = BackupArchiveCodec.encryptBackup(fakeBundle(), pass, iterations = PortableCrypto.MIN_ALLOWED_ITERATIONS)
-        assertNotNull(BackupArchiveCodec.decryptBackup(okBytes, pass))
+        val okDecoded = BackupArchiveCodec.decryptBackup(okBytes, pass)
+        assertNotNull(okDecoded)
+        assertEquals(0, okDecoded.truncatedMetadataFields)
 
-        val oversizedCases = listOf(
-            fakeBundle(title = "T".repeat(BackupArchiveCodec.MAX_TITLE_LENGTH + 1)),
-            fakeBundle(note = "N".repeat(BackupArchiveCodec.MAX_NOTE_LENGTH + 1)),
-            fakeBundle(originalName = "F".repeat(BackupArchiveCodec.MAX_ORIGINAL_NAME_LENGTH + 1))
+        val oversized = fakeBundle(
+            title = "T".repeat(BackupArchiveCodec.MAX_TITLE_LENGTH + 25),
+            note = "N".repeat(BackupArchiveCodec.MAX_NOTE_LENGTH + 50),
+            originalName = "F".repeat(BackupArchiveCodec.MAX_ORIGINAL_NAME_LENGTH + 20)
         )
-        oversizedCases.forEach { bad ->
-            val enc = BackupArchiveCodec.encryptBackup(bad, pass, iterations = PortableCrypto.MIN_ALLOWED_ITERATIONS)
-            try {
-                BackupArchiveCodec.decryptBackup(enc, pass)
-                fail("Expected metadata length cap rejection")
-            } catch (_: IllegalArgumentException) {
-                // expected
-            }
-        }
+        val enc = BackupArchiveCodec.encryptBackup(oversized, pass, iterations = PortableCrypto.MIN_ALLOWED_ITERATIONS)
+        val decoded = BackupArchiveCodec.decryptBackup(enc, pass)
+        assertEquals(BackupArchiveCodec.MAX_TITLE_LENGTH, decoded.documents.single().title.length)
+        assertEquals(BackupArchiveCodec.MAX_NOTE_LENGTH, decoded.documents.single().note.length)
+        assertEquals(BackupArchiveCodec.MAX_ORIGINAL_NAME_LENGTH, decoded.documentFiles.single().meta.originalName.length)
+        assertEquals(3, decoded.truncatedMetadataFields)
     }
 
     // --- L6 & M10 source wiring check (Android classes not instantiated on JVM) ---

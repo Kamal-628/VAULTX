@@ -653,7 +653,7 @@ fun BackupDialog(
                                 GlassCard(cornerRadius = 14.dp) {
                                     GlassSettingsRow(
                                         icon = Icons.Rounded.Schedule,
-                                        badgeColor = colors.accentViolet,
+                                        badgeColor = colors.accentVioletSolid,
                                         title = "Last local backup",
                                         subtitle = if (lastLocalBackupAtMs > 0L) {
                                             "${dateFormat.format(Date(lastLocalBackupAtMs))}${lastLocalBackupName?.let { " · $it" }.orEmpty()}"

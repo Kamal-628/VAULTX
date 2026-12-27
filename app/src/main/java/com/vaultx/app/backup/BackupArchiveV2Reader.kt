@@ -54,6 +54,8 @@ object BackupArchiveV2Reader {
     const val MAX_CHUNK_BYTES = 1024 * 1024
     const val MAX_HEADER_BYTES = 64 * 1024
     const val MAX_MANIFEST_BYTES = 16 * 1024 * 1024
+    const val MAX_MANIFEST_DOCUMENTS = 10_000
+    const val MAX_MANIFEST_FILES = 20_000
     const val MAX_FRAME_COUNT = 65_536L
     const val MAX_TOTAL_PLAINTEXT_BYTES = 512L * 1024 * 1024
     const val MAX_FILE_ID_BYTES = 256
@@ -104,7 +106,8 @@ object BackupArchiveV2Reader {
         val passwordPayload: PasswordVaultPayload,
         val documents: List<VaultDocument>,
         val stagedFiles: List<StagedFile>,
-        val preferences: BackupPreferences?
+        val preferences: BackupPreferences?,
+        val truncatedMetadataFields: Int = 0
     ) : Closeable {
         @Volatile
         private var closed = false
@@ -126,7 +129,8 @@ object BackupArchiveV2Reader {
         val passwordPayload: PasswordVaultPayload,
         val documents: List<VaultDocument>,
         val fileMetaById: Map<String, VaultDocumentFile>,
-        val preferences: BackupPreferences?
+        val preferences: BackupPreferences?,
+        val truncatedMetadataFields: Int = 0
     )
 
     /** Classifies an archive strictly from its first bytes without allocating or reading the body. */
@@ -277,13 +281,12 @@ object BackupArchiveV2Reader {
             keyAad = KEY_AAD_V2,
             expectedVersion = VERSION_V2
         )
-        require(archiveKey.size == PortableCrypto.KEY_BYTES) {
-            "Unwrapped archive key has unexpected length."
-        }
-
         val stagedFiles = mutableListOf<StagedFile>()
         var committed = false
         try {
+            require(archiveKey.size == PortableCrypto.KEY_BYTES) {
+                "Unwrapped archive key has unexpected length."
+            }
             if (!stagingDir.exists()) {
                 check(stagingDir.mkdirs()) { "Unable to create backup staging directory." }
             }
@@ -297,7 +300,7 @@ object BackupArchiveV2Reader {
                 val payloadDigest = MessageDigest.getInstance("SHA-256")
                 val tlvIn = DigestInputStream(frameStream, payloadDigest)
 
-                val manifest = readManifestRecord(tlvIn, payloadDigest, header)
+                val manifest = readManifestRecord(tlvIn, payloadDigest, header, maxTotalPlaintextBytes)
                 var recordCount = 1L
                 val seenBlobIds = mutableSetOf<String>()
 
@@ -358,7 +361,8 @@ object BackupArchiveV2Reader {
                                 passwordPayload = manifest.passwordPayload,
                                 documents = manifest.documents,
                                 stagedFiles = stagedFiles.toList(),
-                                preferences = manifest.preferences
+                                preferences = manifest.preferences,
+                                truncatedMetadataFields = manifest.truncatedMetadataFields
                             )
                         }
                         else -> throw IllegalArgumentException("Unknown VXBK v2 record type: $recordType.")
@@ -380,7 +384,8 @@ object BackupArchiveV2Reader {
     private fun readManifestRecord(
         tlvIn: DigestInputStream,
         payloadDigest: MessageDigest,
-        header: V2Header
+        header: V2Header,
+        maxTotalPlaintextBytes: Long
     ): ParsedManifest {
         tlvIn.on(false)
         val firstType = tlvIn.read()
@@ -398,13 +403,17 @@ object BackupArchiveV2Reader {
         }
         val manifestBytes = readExact(tlvIn, manifestLen, "Truncated VXBK v2 manifest JSON.")
         return try {
-            deserializeManifest(String(manifestBytes, Charsets.UTF_8), header)
+            deserializeManifest(String(manifestBytes, Charsets.UTF_8), header, maxTotalPlaintextBytes)
         } finally {
             manifestBytes.fill(0)
         }
     }
 
-    private fun deserializeManifest(raw: String, header: V2Header): ParsedManifest {
+    private fun deserializeManifest(
+        raw: String,
+        header: V2Header,
+        maxTotalPlaintextBytes: Long
+    ): ParsedManifest {
         val obj = runCatching { JSONObject(raw) }.getOrElse {
             throw IllegalArgumentException("Malformed VXBK v2 manifest JSON.", it)
         }
@@ -413,7 +422,11 @@ object BackupArchiveV2Reader {
         } ?: PasswordVaultPayload()
 
         val docsArr = obj.optJSONArray("documents") ?: JSONArray()
+        require(docsArr.length() <= MAX_MANIFEST_DOCUMENTS) {
+            "VXBK v2 manifest exceeds maximum document count."
+        }
         val seenDocIds = mutableSetOf<String>()
+        var truncatedFields = 0
         val docs = buildList {
             for (i in 0 until docsArr.length()) {
                 val d = docsArr.getJSONObject(i)
@@ -428,14 +441,16 @@ object BackupArchiveV2Reader {
                 require(category in DocumentCategories.ALL) {
                     "Unsupported document category in backup archive."
                 }
-                val title = d.getString("title")
-                require(title.length <= BackupArchiveCodec.MAX_TITLE_LENGTH) {
-                    "Backup document title exceeds maximum allowed length."
-                }
-                val note = d.optString("note")
-                require(note.length <= BackupArchiveCodec.MAX_NOTE_LENGTH) {
-                    "Backup document note exceeds maximum allowed length."
-                }
+                val rawTitle = d.getString("title")
+                val title = if (rawTitle.length > BackupArchiveCodec.MAX_TITLE_LENGTH) {
+                    truncatedFields++
+                    rawTitle.take(BackupArchiveCodec.MAX_TITLE_LENGTH)
+                } else rawTitle
+                val rawNote = d.optString("note")
+                val note = if (rawNote.length > BackupArchiveCodec.MAX_NOTE_LENGTH) {
+                    truncatedFields++
+                    rawNote.take(BackupArchiveCodec.MAX_NOTE_LENGTH)
+                } else rawNote
                 add(
                     VaultDocument(
                         id = docId,
@@ -455,7 +470,11 @@ object BackupArchiveV2Reader {
         val validDocIds = docs.mapTo(mutableSetOf()) { it.id }
 
         val filesArr = obj.optJSONArray("documentFiles") ?: JSONArray()
+        require(filesArr.length() <= MAX_MANIFEST_FILES) {
+            "VXBK v2 manifest exceeds maximum file count."
+        }
         val fileMetaById = linkedMapOf<String, VaultDocumentFile>()
+        var declaredTotalBytes = 0L
         for (i in 0 until filesArr.length()) {
             val f = filesArr.getJSONObject(i)
             val rawId = f.getString("id")
@@ -482,14 +501,19 @@ object BackupArchiveV2Reader {
             require(sizeBytes in 1L..VaultRepository.MAX_DOCUMENT_BYTES) {
                 "Backup document file exceeds maximum allowed size or is empty."
             }
+            require(sizeBytes <= maxTotalPlaintextBytes - declaredTotalBytes) {
+                "VXBK v2 manifest declared file sizes exceed maximum total plaintext size."
+            }
+            declaredTotalBytes += sizeBytes
             val declaredSha = f.getString("sha256").trim()
             require(SHA256_HEX_REGEX.matches(declaredSha)) {
                 "Malformed file SHA-256 digest in backup archive."
             }
-            val originalName = f.optString("originalName")
-            require(originalName.length <= BackupArchiveCodec.MAX_ORIGINAL_NAME_LENGTH) {
-                "Backup original filename exceeds maximum allowed length."
-            }
+            val rawOriginalName = f.optString("originalName")
+            val originalName = if (rawOriginalName.length > BackupArchiveCodec.MAX_ORIGINAL_NAME_LENGTH) {
+                truncatedFields++
+                rawOriginalName.take(BackupArchiveCodec.MAX_ORIGINAL_NAME_LENGTH)
+            } else rawOriginalName
             fileMetaById[rawId] = VaultDocumentFile(
                 id = rawId,
                 documentId = docId,
@@ -521,7 +545,8 @@ object BackupArchiveV2Reader {
             passwordPayload = pwPayload,
             documents = docs,
             fileMetaById = fileMetaById,
-            preferences = prefs
+            preferences = prefs,
+            truncatedMetadataFields = truncatedFields
         )
     }
 

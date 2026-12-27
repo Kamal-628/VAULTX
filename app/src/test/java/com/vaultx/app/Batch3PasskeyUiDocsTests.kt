@@ -79,7 +79,8 @@ class Batch3PasskeyUiDocsTests {
         val darkCardElevated = extractColorHex(darkBlock, "cardElevated")
         val darkTextTertiary = extractColorHex(darkBlock, "textTertiary")
         val darkAccentViolet = extractColorHex(darkBlock, "accentViolet")
-        val darkSchemePrimary = extractColorHex(darkSchemeBlock, "primary")
+        assertTrue(darkSchemeBlock.contains("primary = DarkPalette.accentVioletSolid"))
+        val darkSchemePrimary = extractColorHex(darkBlock, "accentVioletSolid")
 
         assertTrue(contrastRatio(darkTextTertiary, darkSurface) >= 4.5)
         assertTrue(contrastRatio(darkTextTertiary, darkCardElevated) >= 4.5)
