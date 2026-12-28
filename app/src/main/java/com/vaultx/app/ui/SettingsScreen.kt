@@ -184,7 +184,7 @@ fun SettingsDialog(
                                 InsetHairline(startIndent = 59.dp)
                                 SettingsToggleInsetRow(
                                     icon = Icons.Rounded.Key,
-                                    badgeColor = colors.accentViolet,
+                                    badgeColor = colors.accentVioletSolid,
                                     title = "Passwords Fingerprint Lock",
                                     checked = settings.passwordsLockEnabled,
                                     enabled = canUseBiometric || state.hasPin,
@@ -333,7 +333,7 @@ fun SettingsDialog(
                                 val sysMotion = rememberSystemMotionState()
                                 SettingsToggleInsetRow(
                                     icon = Icons.Rounded.AutoAwesome,
-                                    badgeColor = colors.accentViolet,
+                                    badgeColor = colors.accentVioletSolid,
                                     title = "Animation Effects",
                                     checked = settings.animationsEnabled,
                                     onCheckedChange = onSetAnimationsEnabled

@@ -71,6 +71,10 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.foundation.layout.heightIn
@@ -512,23 +516,37 @@ private fun WalletCardEditorDialog(
                 )
                 Row(
                     modifier = Modifier.horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    horizontalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
+                    val paletteNames = listOf("Ocean Blue", "Violet", "Rose", "Slate", "Emerald")
                     WalletCardPalettes.forEachIndexed { idx, pal ->
+                        val colorName = paletteNames.getOrElse(idx) { "Color ${idx + 1}" }
+                        val isSelected = idx == colorIndex
                         Box(
                             modifier = Modifier
-                                .size(38.dp)
+                                .size(48.dp)
                                 .clip(CircleShape)
-                                .background(Brush.linearGradient(pal))
-                                .border(
-                                    if (idx == colorIndex) 2.5.dp else 1.dp,
-                                    if (idx == colorIndex) colors.accentVioletSoft else colors.outlineSubtle,
-                                    CircleShape
-                                )
-                                .clickable { colorIndex = idx },
+                                .semantics {
+                                    contentDescription = "Card color: $colorName"
+                                    selected = isSelected
+                                }
+                                .clickable(role = Role.RadioButton) { colorIndex = idx },
                             contentAlignment = Alignment.Center
                         ) {
-                            if (idx == colorIndex) Icon(Icons.Rounded.Check, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
+                            Box(
+                                modifier = Modifier
+                                    .size(38.dp)
+                                    .clip(CircleShape)
+                                    .background(Brush.linearGradient(pal))
+                                    .border(
+                                        if (isSelected) 2.5.dp else 1.dp,
+                                        if (isSelected) colors.accentVioletSoft else colors.outlineSubtle,
+                                        CircleShape
+                                    ),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                if (isSelected) Icon(Icons.Rounded.Check, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
+                            }
                         }
                     }
                 }

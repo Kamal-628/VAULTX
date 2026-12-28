@@ -2,6 +2,7 @@ package com.vaultx.app.storage
 
 import java.io.ByteArrayOutputStream
 import java.io.InputStream
+import java.io.OutputStream
 
 /**
  * Memory-bounded stream reader to prevent OutOfMemoryError DoS when reading untrusted or
@@ -9,6 +10,35 @@ import java.io.InputStream
  */
 object BoundedStreamReader {
     private const val CHUNK_BYTES = 16 * 1024
+
+    /**
+     * Copies at most [maxBytes] from [input] to [output]. Throws [IllegalArgumentException]
+     * immediately once the stream exceeds [maxBytes] without buffering the full payload in heap.
+     */
+    fun copyStreamBounded(
+        input: InputStream,
+        output: OutputStream,
+        maxBytes: Long,
+        limitMessage: String = "Selected file exceeds the maximum allowed size."
+    ): Long {
+        require(maxBytes >= 0L) { "maxBytes must be non-negative." }
+        val buf = ByteArray(CHUNK_BYTES)
+        var total = 0L
+        return try {
+            while (true) {
+                val read = input.read(buf)
+                if (read < 0) break
+                total += read
+                if (total > maxBytes) {
+                    throw IllegalArgumentException(limitMessage)
+                }
+                output.write(buf, 0, read)
+            }
+            total
+        } finally {
+            buf.fill(0)
+        }
+    }
 
     /**
      * Reads at most [maxBytes] from [input]. Throws [IllegalArgumentException] immediately once
@@ -21,21 +51,13 @@ object BoundedStreamReader {
     ): ByteArray {
         require(maxBytes >= 0) { "maxBytes must be non-negative." }
         val out = ByteArrayOutputStream()
-        val buf = ByteArray(CHUNK_BYTES)
-        var total = 0L
-        while (true) {
-            val read = input.read(buf)
-            if (read < 0) break
-            total += read
-            if (total > maxBytes.toLong()) {
-                out.reset()
-                buf.fill(0)
-                throw IllegalArgumentException(limitMessage)
-            }
-            out.write(buf, 0, read)
+        return try {
+            copyStreamBounded(input, out, maxBytes.toLong(), limitMessage)
+            out.toByteArray()
+        } catch (e: IllegalArgumentException) {
+            out.reset()
+            throw e
         }
-        buf.fill(0)
-        return out.toByteArray()
     }
 
     /** Reads a UTF-8 text stream capped strictly at [maxBytes] raw bytes before decoding. */

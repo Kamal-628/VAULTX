@@ -50,7 +50,8 @@ data class BackupBundle(
     val passwordPayload: PasswordVaultPayload = PasswordVaultPayload(),
     val documents: List<VaultDocument> = emptyList(),
     val documentFiles: List<BackupDocumentFileBlob> = emptyList(),
-    val preferences: BackupPreferences? = null
+    val preferences: BackupPreferences? = null,
+    val truncatedMetadataFields: Int = 0
 ) {
     fun summary(): BackupContentsSummary {
         val active = passwordPayload.entries.filter { !it.isDeleted }
@@ -83,6 +84,9 @@ object BackupArchiveCodec {
     const val FORMAT = "VXBK"
     const val VERSION = 1
     const val MAX_ARCHIVE_BYTES = 128 * 1024 * 1024 // 128 MiB hard cap against OOM DoS
+    const val MAX_TITLE_LENGTH = 100
+    const val MAX_NOTE_LENGTH = 500
+    const val MAX_ORIGINAL_NAME_LENGTH = 180
     val KEY_AAD = "vaultx:backup:key:v1".toByteArray(Charsets.UTF_8)
     val DATA_AAD = "vaultx:backup:data:v1".toByteArray(Charsets.UTF_8)
     private val ALLOWED_MIMES = setOf("application/pdf", "image/jpeg", "image/png", "image/webp")
@@ -219,6 +223,8 @@ object BackupArchiveCodec {
         } ?: PasswordVaultPayload()
 
         val docsArr = obj.optJSONArray("documents") ?: JSONArray()
+        val seenDocIds = mutableSetOf<String>()
+        var truncatedFields = 0
         val docs = buildList {
             for (i in 0 until docsArr.length()) {
                 val d = docsArr.getJSONObject(i)
@@ -226,14 +232,27 @@ object BackupArchiveCodec {
                 require(SAFE_ID_REGEX.matches(docId) && !docId.contains("..")) {
                     "Invalid document identifier in backup archive."
                 }
+                require(seenDocIds.add(docId)) {
+                    "Duplicate document identifier in backup archive."
+                }
                 val category = d.getString("category")
                 require(category in DocumentCategories.ALL) {
                     "Unsupported document category in backup archive."
                 }
+                val rawTitle = d.getString("title")
+                val title = if (rawTitle.length > MAX_TITLE_LENGTH) {
+                    truncatedFields++
+                    rawTitle.take(MAX_TITLE_LENGTH)
+                } else rawTitle
+                val rawNote = d.optString("note")
+                val note = if (rawNote.length > MAX_NOTE_LENGTH) {
+                    truncatedFields++
+                    rawNote.take(MAX_NOTE_LENGTH)
+                } else rawNote
                 add(
                     VaultDocument(
                         id = docId,
-                        title = d.getString("title"),
+                        title = title,
                         category = category,
                         suggestedCategory = if (d.isNull("suggestedCategory")) null else d.optString("suggestedCategory"),
                         ocrStatus = d.optString("ocrStatus", "NONE"),
@@ -241,7 +260,7 @@ object BackupArchiveCodec {
                         lastAccessedAt = d.optLong("lastAccessedAt", 0L),
                         createdAt = d.optLong("createdAt"),
                         updatedAt = d.optLong("updatedAt"),
-                        note = d.optString("note")
+                        note = note
                     )
                 )
             }
@@ -249,12 +268,16 @@ object BackupArchiveCodec {
         val validDocIds = docs.mapTo(mutableSetOf()) { it.id }
 
         val filesArr = obj.optJSONArray("documentFiles") ?: JSONArray()
+        val seenFileIds = mutableSetOf<String>()
         val files = buildList {
             for (i in 0 until filesArr.length()) {
                 val f = filesArr.getJSONObject(i)
                 val rawId = f.getString("id")
                 require(SAFE_ID_REGEX.matches(rawId) && !rawId.contains("..")) {
                     "Invalid file identifier in backup archive."
+                }
+                require(seenFileIds.add(rawId)) {
+                    "Duplicate file identifier in backup archive."
                 }
                 val docId = f.getString("documentId")
                 require(SAFE_ID_REGEX.matches(docId) && !docId.contains("..")) {
@@ -299,6 +322,11 @@ object BackupArchiveCodec {
                     }
                     actualSha
                 }
+                val rawOriginalName = f.optString("originalName")
+                val originalName = if (rawOriginalName.length > MAX_ORIGINAL_NAME_LENGTH) {
+                    truncatedFields++
+                    rawOriginalName.take(MAX_ORIGINAL_NAME_LENGTH)
+                } else rawOriginalName
                 add(
                     BackupDocumentFileBlob(
                         meta = VaultDocumentFile(
@@ -311,7 +339,7 @@ object BackupArchiveCodec {
                             sha256 = verifiedSha,
                             sizeBytes = data.size.toLong(),
                             isEncrypted = false,
-                            originalName = f.optString("originalName"),
+                            originalName = originalName,
                             addedAt = f.optLong("addedAt")
                         ),
                         contentBytes = data
@@ -336,7 +364,8 @@ object BackupArchiveCodec {
             passwordPayload = pwPayload,
             documents = docs,
             documentFiles = files,
-            preferences = prefs
+            preferences = prefs,
+            truncatedMetadataFields = truncatedFields
         )
     }
 }

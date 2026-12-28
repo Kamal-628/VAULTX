@@ -1,8 +1,8 @@
 # VAULTX — Privacy Policy
 
-**Effective Date:** December 24, 2026  
-**Application:** VAULTX (`com.vaultx.app`)  
-**Version:** `1.0.0`
+**Effective Date:** December 26, 2026 (aligned with `v1.1.0`; initial policy December 24, 2026)
+**Application:** VAULTX (`com.vaultx.app`)
+**Version:** `1.1.0`
 
 ## 1. Summary
 

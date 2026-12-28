@@ -149,7 +149,8 @@ fun BackupDialog(
                     newVaultPassphrase = newVaultPass,
                     docRepo = docRepo,
                     pwRepo = pwRepo,
-                    encryptFiles = encryptRestoredFiles
+                    encryptFiles = encryptRestoredFiles,
+                    currentLockTimeoutSeconds = currentPreferences?.lockTimeoutSeconds
                 )
                 summary.restoredPreferences?.let { onApplyRestoredPreferences(it) }
                 lastRestoreReport = summary
@@ -652,7 +653,7 @@ fun BackupDialog(
                                 GlassCard(cornerRadius = 14.dp) {
                                     GlassSettingsRow(
                                         icon = Icons.Rounded.Schedule,
-                                        badgeColor = colors.accentViolet,
+                                        badgeColor = colors.accentVioletSolid,
                                         title = "Last local backup",
                                         subtitle = if (lastLocalBackupAtMs > 0L) {
                                             "${dateFormat.format(Date(lastLocalBackupAtMs))}${lastLocalBackupName?.let { " · $it" }.orEmpty()}"
@@ -813,7 +814,11 @@ fun BackupDialog(
                                         icon = Icons.Rounded.Sync,
                                         badgeColor = colors.accentAmber,
                                         title = "Auto-backup preference",
-                                        subtitle = if (currentEmail != null) "Saved for $currentEmail only" else "Connect an account first",
+                                        subtitle = if (currentEmail != null) {
+                                            "Saved preference only for $currentEmail — scheduled background backups are not yet enabled"
+                                        } else {
+                                            "Connect an account first — scheduled background backups are not yet enabled"
+                                        },
                                         enabled = currentEmail != null,
                                         trailing = {
                                             VaultSwitch(

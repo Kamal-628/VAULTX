@@ -4,6 +4,9 @@ import android.content.Context
 import androidx.core.content.edit
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
+import com.vaultx.app.data.SecurityTimeout
+import com.vaultx.app.data.VaultDocument
+import com.vaultx.app.data.VaultDocumentFile
 import com.vaultx.app.data.VaultRepository
 import com.vaultx.app.passwords.PasswordVaultPayload
 import com.vaultx.app.passwords.PasswordVaultRepository
@@ -275,66 +278,98 @@ class DriveBackupManager(
         newVaultPassphrase: CharArray? = null,
         docRepo: VaultRepository,
         pwRepo: PasswordVaultRepository,
-        encryptFiles: Boolean = false
+        encryptFiles: Boolean = false,
+        currentLockTimeoutSeconds: Int? = null
     ): RestoreSummary = withContext(Dispatchers.IO) {
+        validateNoDuplicateDocumentOrFileIds(bundle)
         val bundleSummary = bundle.summary()
         val skippedReasons = mutableListOf<String>()
         val failedReasons = mutableListOf<String>()
+        if (bundle.truncatedMetadataFields > 0) {
+            skippedReasons += "${bundle.truncatedMetadataFields} over-long metadata field(s) (title, note, or filename) were truncated to safe limits"
+        }
 
-        // 1. Validate every new document file name BEFORE mutating Room or disk
+        // 1–3. Share VaultRepository's importLock so tidy(), imports, and migrations cannot race restore.
         val docsDir = File(context.applicationContext.noBackupFilesDir, "vault_docs").apply { mkdirs() }
-        val existingDocIds = docRepo.dao.getAllDocumentsOnce().mapTo(mutableSetOf()) { it.id }
-        val docsToInsert = bundle.documents.filter { it.id !in existingDocIds }
-        val skippedDocsCount = bundle.documents.size - docsToInsert.size
-        if (skippedDocsCount > 0) {
-            skippedReasons += "$skippedDocsCount document(s) already exist locally"
-        }
-        val newDocIdSet = docsToInsert.mapTo(mutableSetOf()) { it.id }
-        val filesToWrite = bundle.documentFiles.filter { it.meta.documentId in newDocIdSet }
-        val docsCanon = docsDir.canonicalFile
-        filesToWrite.forEach { blob ->
-            val safeName = blob.meta.storageName
-            require(!safeName.contains('/') && !safeName.contains('\\') && !safeName.contains("..") && !safeName.contains('\u0000')) {
-                "Unsafe file name in backup archive."
-            }
-            val candidate = File(docsDir, safeName).canonicalFile
-            require(candidate.parentFile == docsCanon) {
-                "Archive file escaped VAULTX storage directory."
-            }
-        }
-
-        // 2. Write document files first, tracking every written path for rollback on failure
+        var restoredDocsCount = 0
+        var skippedDocsCount = 0
         val writtenFiles = mutableListOf<File>()
-        val filesToInsertMeta = mutableListOf<com.vaultx.app.data.VaultDocumentFile>()
+        val filesToInsertMeta = mutableListOf<VaultDocumentFile>()
         var failedDocFiles = 0
-        try {
-            val codec = docRepo.codecFor(encryptFiles)
-            filesToWrite.forEach { blob ->
-                val target = File(docsDir, blob.meta.storageName)
-                val bytesToWrite = if (encryptFiles) {
-                    val out = ByteArrayOutputStream()
-                    codec.wrapOutput(out, blob.meta.id.toByteArray(Charsets.UTF_8)).use { enc ->
-                        enc.write(blob.contentBytes)
-                    }
-                    out.toByteArray()
-                } else {
-                    blob.contentBytes
-                }
-                AtomicFileWriter.writeBytes(target, bytesToWrite, keepBackup = false)
-                writtenFiles += target
-                filesToInsertMeta += blob.meta.copy(isEncrypted = encryptFiles)
+
+        docRepo.withImportLock {
+            val existingDocs = docRepo.dao.getAllDocumentsOnce()
+            val existingFiles = docRepo.dao.allFiles()
+            val existingStorageNamesOnDisk = docsDir.listFiles()
+                ?.filter { it.isFile }
+                ?.mapTo(mutableSetOf()) { it.name }
+                .orEmpty()
+            val plan = planDocumentRestore(
+                bundle = bundle,
+                existingDocIds = existingDocs.mapTo(mutableSetOf()) { it.id },
+                existingFileIds = existingFiles.mapTo(mutableSetOf()) { it.id },
+                existingStorageNames = existingFiles.mapTo(mutableSetOf()) { it.storageName } + existingStorageNamesOnDisk
+            )
+            skippedDocsCount = plan.skippedDocsCount
+            if (plan.skippedAlreadyExistingDocsCount > 0) {
+                skippedReasons += "${plan.skippedAlreadyExistingDocsCount} document(s) already exist locally"
+            }
+            if (plan.skippedCollidingFilesCount > 0) {
+                skippedReasons += "${plan.skippedCollidingFilesCount} file(s) skipped because their file ID already exists locally (existing local files preserved)"
+            }
+            if (plan.skippedCollidingStorageNamesCount > 0) {
+                skippedReasons += "${plan.skippedCollidingStorageNamesCount} file(s) skipped because their storage name already exists locally (existing local files preserved)"
+            }
+            if (plan.skippedEmptyAfterCollisionDocsCount > 0) {
+                skippedReasons += "${plan.skippedEmptyAfterCollisionDocsCount} document(s) skipped because all attached files collided with existing local files"
             }
 
-            // 3. Atomic SQLite transaction for documents + file records (encrypts metadata at rest via Android Keystore)
-            docRepo.runInTransaction {
-                docsToInsert.forEach { docRepo.dao.insertDocument(docRepo.encryptDocumentForStorage(it)) }
-                filesToInsertMeta.forEach { docRepo.dao.insertFile(docRepo.encryptFileForStorage(it)) }
+            val docsCanon = docsDir.canonicalFile
+            plan.filesToWrite.forEach { blob ->
+                val safeName = blob.meta.storageName
+                require(!safeName.contains('/') && !safeName.contains('\\') && !safeName.contains("..") && !safeName.contains('\u0000')) {
+                    "Unsafe file name in backup archive."
+                }
+                val candidate = File(docsDir, safeName).canonicalFile
+                require(candidate.parentFile == docsCanon) {
+                    "Archive file escaped VAULTX storage directory."
+                }
             }
-        } catch (e: Exception) {
-            writtenFiles.forEach { runCatching { it.delete() } }
-            failedDocFiles = filesToWrite.size
-            failedReasons += "Document restore rolled back: ${e.message ?: "storage error"}"
-            throw e
+
+            // 2. Write new document files only, tracking every path we created for rollback on failure
+            try {
+                val codec = docRepo.codecFor(encryptFiles)
+                plan.filesToWrite.forEach { blob ->
+                    val target = File(docsDir, blob.meta.storageName)
+                    check(!target.exists()) {
+                        "Refusing to overwrite existing local file during restore."
+                    }
+                    val bytesToWrite = if (encryptFiles) {
+                        val out = ByteArrayOutputStream()
+                        codec.wrapOutput(out, blob.meta.id.toByteArray(Charsets.UTF_8)).use { enc ->
+                            enc.write(blob.contentBytes)
+                        }
+                        out.toByteArray()
+                    } else {
+                        blob.contentBytes
+                    }
+                    AtomicFileWriter.writeBytes(target, bytesToWrite, keepBackup = false)
+                    writtenFiles += target
+                    filesToInsertMeta += blob.meta.copy(isEncrypted = encryptFiles)
+                }
+
+                // 3. Atomic SQLite transaction for documents + file records (encrypts metadata at rest via Android Keystore)
+                docRepo.runInTransaction {
+                    plan.docsToInsert.forEach { docRepo.dao.insertDocument(docRepo.encryptDocumentForStorage(it)) }
+                    filesToInsertMeta.forEach { docRepo.dao.insertFile(docRepo.encryptFileForStorage(it)) }
+                }
+                restoredDocsCount = plan.docsToInsert.size
+            } catch (e: Exception) {
+                writtenFiles.forEach { runCatching { it.delete() } }
+                failedDocFiles = plan.filesToWrite.size
+                failedReasons += "Document restore rolled back: ${e.message ?: "storage error"}"
+                throw e
+            }
         }
 
         // 4. Restore Wallet Cards, Passwords, TOTP, Wi-Fi, Secure Notes, and Trash
@@ -373,15 +408,34 @@ class DriveBackupManager(
             skippedReasons += "${vaultMerge.metadataOnlyPasskeys} passkey(s) restored as metadata only — hardware-bound private keys never leave their original device; re-register on this device"
         }
 
+        // Never silently weaken the device's auto-lock timeout during restore (keep the stricter/shorter value).
+        val effectivePreferences = bundle.preferences?.let { prefs ->
+            if (currentLockTimeoutSeconds == null) {
+                prefs
+            } else {
+                val mergedTimeout = SecurityTimeout.mergeRestoredTimeoutSeconds(
+                    currentSeconds = currentLockTimeoutSeconds,
+                    restoredSeconds = prefs.lockTimeoutSeconds
+                )
+                val safeRestored = prefs.lockTimeoutSeconds.coerceAtLeast(0)
+                if (safeRestored > mergedTimeout) {
+                    val keptLabel = formatTimeoutLabel(mergedTimeout)
+                    val backupLabel = formatTimeoutLabel(safeRestored)
+                    skippedReasons += "Kept stricter auto-lock timeout ($keptLabel) instead of backup value ($backupLabel)"
+                }
+                prefs.copy(lockTimeoutSeconds = mergedTimeout)
+            }
+        }
+
         RestoreSummary(
-            restoredDocs = docsToInsert.size,
+            restoredDocs = restoredDocsCount,
             skippedDocs = skippedDocsCount,
             restoredDocFiles = filesToInsertMeta.size,
             failedDocFiles = failedDocFiles,
             vaultMerge = vaultMerge,
             passwordVaultWasLocked = pwWasLocked,
             passwordVaultCreated = pwCreated,
-            restoredPreferences = bundle.preferences,
+            restoredPreferences = effectivePreferences,
             archiveSummary = bundleSummary,
             skippedReasons = skippedReasons,
             failedReasons = failedReasons
@@ -418,9 +472,14 @@ class DriveBackupManager(
     suspend fun refreshCloudBackups(email: String, accessToken: String): List<DriveBackupFile> =
         withContext(Dispatchers.IO) {
             val norm = normalizeEmail(email) ?: error("Invalid Google account.")
-            val folderId = ensureAccountFolderId(norm, accessToken)
-            val files = driveClient.listBackups(accessToken, folderId)
-                .filter { it.name.endsWith(".vaultx") }
+            val files = withStaleFolderRetry(
+                getOrCreateFolderId = { ensureAccountFolderId(norm, accessToken) },
+                clearCachedFolderId = { clearAccountFolderId(norm) },
+                operation = { folderId ->
+                    driveClient.listBackups(accessToken, folderId)
+                        .filter { it.name.endsWith(".vaultx") }
+                }
+            )
             saveHistory(norm, files)
             files
         }
@@ -435,8 +494,13 @@ class DriveBackupManager(
         if (prefs.getBoolean(KEY_WIFI_ONLY, true)) {
             check(isOnWifi()) { "Wi-Fi-only backup is enabled. Connect to Wi-Fi and retry." }
         }
-        val folderId = ensureAccountFolderId(norm, accessToken)
-        val uploaded = driveClient.uploadEncryptedBackup(accessToken, folderId, fileName, encryptedBytes)
+        val uploaded = withStaleFolderRetry(
+            getOrCreateFolderId = { ensureAccountFolderId(norm, accessToken) },
+            clearCachedFolderId = { clearAccountFolderId(norm) },
+            operation = { folderId ->
+                driveClient.uploadEncryptedBackup(accessToken, folderId, fileName, encryptedBytes)
+            }
+        )
         val updatedHistory = (listOf(uploaded) + readHistory(norm).filterNot { it.id == uploaded.id }).take(20)
         prefs.edit {
             putLong(acctKey(norm, "last_at"), System.currentTimeMillis())
@@ -458,6 +522,10 @@ class DriveBackupManager(
         return driveClient.ensureBackupFolder(accessToken).also {
             prefs.edit { putString(key, it) }
         }
+    }
+
+    private fun clearAccountFolderId(normEmail: String) {
+        prefs.edit { remove(acctKey(normEmail, "folder_id")) }
     }
 
     private fun readHistory(normEmail: String): List<DriveBackupFile> {
@@ -522,5 +590,111 @@ class DriveBackupManager(
             !summary.hasPasswordVaultData && summary.documents > 0 -> RestoreGate.ARCHIVE_EMPTY_OF_CARDS_AND_PASSWORDS
             else -> RestoreGate.READY
         }
+
+        /** Rejects duplicate document IDs or file IDs inside a single backup bundle. */
+        fun validateNoDuplicateDocumentOrFileIds(bundle: BackupBundle) {
+            val docIds = mutableSetOf<String>()
+            bundle.documents.forEach { d ->
+                require(docIds.add(d.id)) {
+                    "Duplicate document identifier in backup archive."
+                }
+            }
+            val fileIds = mutableSetOf<String>()
+            bundle.documentFiles.forEach { f ->
+                require(fileIds.add(f.meta.id)) {
+                    "Duplicate file identifier in backup archive."
+                }
+            }
+        }
+
+        /**
+         * Pure restore planner that skips existing documents, never lets a restored `file.id`
+         * or `storageName` collide with an existing local file/Room row, and avoids inserting
+         * a new document whose attached files all collided.
+         */
+        fun planDocumentRestore(
+            bundle: BackupBundle,
+            existingDocIds: Set<String>,
+            existingFileIds: Set<String>,
+            existingStorageNames: Set<String> = emptySet()
+        ): DocumentRestorePlan {
+            validateNoDuplicateDocumentOrFileIds(bundle)
+            val candidateDocs = bundle.documents.filter { it.id !in existingDocIds }
+            val alreadyExistingDocs = bundle.documents.size - candidateDocs.size
+            val candidateDocIds = candidateDocs.mapTo(mutableSetOf()) { it.id }
+
+            var collidingFiles = 0
+            var collidingStorageNames = 0
+            val acceptedFiles = mutableListOf<BackupDocumentFileBlob>()
+            val acceptedStorageNames = mutableSetOf<String>()
+            val docsWithAnyFileInBundle = mutableSetOf<String>()
+            val docsWithAcceptedFile = mutableSetOf<String>()
+
+            bundle.documentFiles.forEach { blob ->
+                val docId = blob.meta.documentId
+                if (docId !in candidateDocIds) return@forEach
+                docsWithAnyFileInBundle += docId
+                when {
+                    blob.meta.id in existingFileIds -> collidingFiles++
+                    blob.meta.storageName in existingStorageNames -> collidingStorageNames++
+                    !acceptedStorageNames.add(blob.meta.storageName) -> collidingStorageNames++
+                    else -> {
+                        acceptedFiles += blob
+                        docsWithAcceptedFile += docId
+                    }
+                }
+            }
+
+            // Skip any new document that originally had files in the bundle if every file collided.
+            val docsToInsert = candidateDocs.filter { doc ->
+                doc.id !in docsWithAnyFileInBundle || doc.id in docsWithAcceptedFile
+            }
+            val emptyAfterCollision = candidateDocs.size - docsToInsert.size
+            val finalDocIds = docsToInsert.mapTo(mutableSetOf()) { it.id }
+
+            return DocumentRestorePlan(
+                docsToInsert = docsToInsert,
+                filesToWrite = acceptedFiles.filter { it.meta.documentId in finalDocIds },
+                skippedAlreadyExistingDocsCount = alreadyExistingDocs,
+                skippedEmptyAfterCollisionDocsCount = emptyAfterCollision,
+                skippedCollidingFilesCount = collidingFiles,
+                skippedCollidingStorageNamesCount = collidingStorageNames
+            )
+        }
+
+        /**
+         * Retries a Drive folder operation once after clearing a stale cached folder ID on HTTP 404.
+         */
+        fun <R> withStaleFolderRetry(
+            getOrCreateFolderId: () -> String,
+            clearCachedFolderId: () -> Unit,
+            operation: (folderId: String) -> R
+        ): R {
+            val initialFolderId = getOrCreateFolderId()
+            return try {
+                operation(initialFolderId)
+            } catch (_: DriveNotFoundException) {
+                clearCachedFolderId()
+                val refreshedFolderId = getOrCreateFolderId()
+                operation(refreshedFolderId)
+            }
+        }
+
+        private fun formatTimeoutLabel(seconds: Int): String {
+            val safe = seconds.coerceAtLeast(0)
+            return SecurityTimeout.OPTIONS.firstOrNull { it.first == safe }?.second ?: "${safe}s"
+        }
     }
+}
+
+data class DocumentRestorePlan(
+    val docsToInsert: List<VaultDocument>,
+    val filesToWrite: List<BackupDocumentFileBlob>,
+    val skippedAlreadyExistingDocsCount: Int = 0,
+    val skippedEmptyAfterCollisionDocsCount: Int = 0,
+    val skippedCollidingFilesCount: Int = 0,
+    val skippedCollidingStorageNamesCount: Int = 0
+) {
+    val skippedDocsCount: Int
+        get() = skippedAlreadyExistingDocsCount + skippedEmptyAfterCollisionDocsCount
 }

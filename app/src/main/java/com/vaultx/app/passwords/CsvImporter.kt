@@ -4,7 +4,8 @@ import com.vaultx.app.authenticator.TotpEngine
 
 data class CsvImportResult(
     val entries: List<VaultEntry>,
-    val skippedRows: Int
+    val skippedRows: Int,
+    val truncated: Boolean = false
 )
 
 /**
@@ -50,9 +51,11 @@ object CsvImporter {
                     field.setLength(0)
                     if (currentRow.any { it.isNotBlank() }) {
                         rows.add(currentRow.toList())
+                        currentRow.clear()
                         if (rows.size > MAX_IMPORT_ROWS + 1) break
+                    } else {
+                        currentRow.clear()
                     }
-                    currentRow.clear()
                 }
                 else -> field.append(ch)
             }
@@ -67,11 +70,16 @@ object CsvImporter {
 
     fun importEntries(csvText: String): CsvImportResult {
         val rows = parseRows(csvText)
-        if (rows.size < 2) return CsvImportResult(emptyList(), 0)
+        if (rows.size < 2) return CsvImportResult(emptyList(), 0, truncated = false)
         val headers = rows.first().map { it.trim().lowercase() }
 
-        fun findCol(vararg candidates: String): Int =
-            headers.indexOfFirst { h -> candidates.any { c -> h == c || h.contains(c) } }
+        fun findCol(vararg candidates: String): Int {
+            for (c in candidates) {
+                val exact = headers.indexOfFirst { it == c }
+                if (exact >= 0) return exact
+            }
+            return headers.indexOfFirst { h -> candidates.any { c -> h.contains(c) } }
+        }
 
         val titleIdx = findCol("name", "title", "login_name")
         val urlIdx = findCol("login_uri", "url", "website", "uri", "hostname")
@@ -81,13 +89,16 @@ object CsvImporter {
         val notesIdx = findCol("notes", "note", "extra", "comment")
         val totpIdx = findCol("login_totp", "totp", "otpauth", "otp")
 
+        val truncated = rows.size > MAX_IMPORT_ROWS + 1
+        val dataRows = rows.drop(1).take(MAX_IMPORT_ROWS)
+
         if (passIdx < 0 && urlIdx < 0 && titleIdx < 0) {
-            return CsvImportResult(emptyList(), rows.size - 1)
+            return CsvImportResult(emptyList(), dataRows.size, truncated = truncated)
         }
 
         val entries = mutableListOf<VaultEntry>()
         var skipped = 0
-        for (row in rows.drop(1)) {
+        for (row in dataRows) {
             fun col(idx: Int): String = if (idx in row.indices) row[idx].trim() else ""
             val url = col(urlIdx)
             val username = col(userIdx)
@@ -126,7 +137,7 @@ object CsvImporter {
                 notes = col(notesIdx).take(1000)
             )
         }
-        return CsvImportResult(entries, skipped)
+        return CsvImportResult(entries, skipped, truncated = truncated)
     }
 
     const val MAX_PASSWORD_LENGTH = 1024

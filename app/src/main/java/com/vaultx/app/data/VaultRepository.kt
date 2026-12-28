@@ -73,6 +73,9 @@ class VaultRepository(context: Context) {
     /** Runs [block] inside an atomic Room SQLite transaction (rolls back completely on exception). */
     suspend fun <R> runInTransaction(block: suspend () -> R): R = database.withTransaction(block)
 
+    /** Runs [block] exclusively under [importLock] so imports, migrations, restores, and tidy() never race. */
+    suspend fun <R> withImportLock(block: suspend () -> R): R = importLock.withLock { block() }
+
     private fun docTitleAad(docId: String): String = "documents|$docId|title"
     private fun docNoteAad(docId: String): String = "documents|$docId|note"
     private fun fileNameAad(fileId: String): String = "document_files|$fileId|originalName"
@@ -293,11 +296,13 @@ class VaultRepository(context: Context) {
     }
 
     suspend fun tidy() = withContext(Dispatchers.IO) {
-        migratePlaintextMetadataIfNeeded()
-        evictMemoryCaches()
-        File(appContext.cacheDir, "shared").deleteRecursively()
-        val valid = dao.allStorageNames().toSet()
-        root.listFiles()?.filter { it.name !in valid }?.forEach { it.delete() }
+        importLock.withLock {
+            migratePlaintextMetadataIfNeeded()
+            evictMemoryCaches()
+            File(appContext.cacheDir, "shared").deleteRecursively()
+            val valid = dao.allStorageNames().toSet()
+            root.listFiles()?.filter { it.name !in valid }?.forEach { it.delete() }
+        }
     }
 
     suspend fun resolveDisplayName(uri: Uri): String = withContext(Dispatchers.IO) {
@@ -391,9 +396,15 @@ class VaultRepository(context: Context) {
                     updatedAt = now,
                     note = note.trim().take(500)
                 )
-                dao.insertDocument(encryptDocumentForStorage(doc))
-                dao.insertFiles(storedFiles.map(::encryptFileForStorage))
-                doc
+                commitWithFileRollback(
+                    writtenFiles = storedFiles.map { File(root, it.storageName) },
+                    runTransaction = { tx -> database.withTransaction(tx) },
+                    dbWrite = {
+                        dao.insertDocument(encryptDocumentForStorage(doc))
+                        dao.insertFiles(storedFiles.map(::encryptFileForStorage))
+                    },
+                    result = doc
+                )
             } catch (e: Exception) {
                 storedFiles.forEach { File(root, it.storageName).delete() }
                 throw e
@@ -417,20 +428,21 @@ class VaultRepository(context: Context) {
                 sortOrder = nextOrder,
                 encrypt = encrypt
             )
-            try {
-                // If promoting a SINGLE photo document to FRONT + BACK, update the original file's role
-                if (role == FileRole.BACK && existing.size == 1 && existing[0].role == FileRole.SINGLE) {
-                    dao.updateFile(existing[0].copy(role = FileRole.FRONT, sortOrder = 0))
-                }
-                dao.insertFile(encryptFileForStorage(stored))
-                dao.getDocument(documentId)?.let {
-                    dao.updateDocument(it.copy(updatedAt = System.currentTimeMillis()))
-                }
-                stored
-            } catch (e: Exception) {
-                File(root, stored.storageName).delete()
-                throw e
-            }
+            commitWithFileRollback(
+                writtenFiles = listOf(File(root, stored.storageName)),
+                runTransaction = { tx -> database.withTransaction(tx) },
+                dbWrite = {
+                    // If promoting a SINGLE photo document to FRONT + BACK, update the original file's role
+                    if (role == FileRole.BACK && existing.size == 1 && existing[0].role == FileRole.SINGLE) {
+                        dao.updateFile(existing[0].copy(role = FileRole.FRONT, sortOrder = 0))
+                    }
+                    dao.insertFile(encryptFileForStorage(stored))
+                    dao.getDocument(documentId)?.let {
+                        dao.updateDocument(it.copy(updatedAt = System.currentTimeMillis()))
+                    }
+                },
+                result = stored
+            )
         }
     }
 
@@ -670,7 +682,14 @@ class VaultRepository(context: Context) {
         val temp = File.createTempFile("pick-", ".pdf", dir)
         try {
             appContext.contentResolver.openInputStream(uri)?.use { input ->
-                temp.outputStream().use { out -> input.copyTo(out) }
+                temp.outputStream().use { out ->
+                    BoundedStreamReader.copyStreamBounded(
+                        input = input,
+                        output = out,
+                        maxBytes = MAX_DOCUMENT_BYTES,
+                        limitMessage = "PDF preview exceeds maximum allowed size."
+                    )
+                }
             } ?: return@runCatching null
             renderLocalFile(temp, mime, page = 0, width = maxWidth).first
         } finally {
@@ -684,6 +703,7 @@ class VaultRepository(context: Context) {
                 PdfRenderer(descriptor).use { renderer ->
                     require(renderer.pageCount > 0) { "This PDF has no pages." }
                     renderer.openPage(page.coerceIn(0, renderer.pageCount - 1)).use { pdf ->
+                        require(pdf.width > 0 && pdf.height > 0) { "This PDF page has invalid dimensions." }
                         val height = (width.toFloat() * pdf.height / pdf.width).toInt().coerceIn(1, 4000)
                         val bitmap = createBitmap(width, height)
                         bitmap.eraseColor(android.graphics.Color.WHITE)
@@ -818,6 +838,20 @@ class VaultRepository(context: Context) {
     companion object {
         const val MAX_DOCUMENT_BYTES = 100L * 1024 * 1024
         private const val SHARED_FILE_TTL_MS = 10L * 60L * 1000L
+
+        /** Executes [dbWrite] inside [runTransaction] and deletes newly [writtenFiles] if it throws. */
+        suspend fun <R> commitWithFileRollback(
+            writtenFiles: List<File>,
+            runTransaction: suspend (suspend () -> Unit) -> Unit,
+            dbWrite: suspend () -> Unit,
+            result: R
+        ): R = try {
+            runTransaction(dbWrite)
+            result
+        } catch (e: Exception) {
+            writtenFiles.forEach { runCatching { it.delete() } }
+            throw e
+        }
 
         fun sha256Hex(bytes: ByteArray): String =
             MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }

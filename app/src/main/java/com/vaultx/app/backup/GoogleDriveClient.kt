@@ -5,8 +5,10 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.net.HttpURLConnection
+import java.net.URI
 import java.net.URL
 import java.net.URLEncoder
+import java.util.Locale
 import java.util.UUID
 
 data class DriveHttpResponse(
@@ -35,10 +37,8 @@ class HttpsDriveTransport(
         headers: Map<String, String>,
         body: ByteArray?
     ): DriveHttpResponse {
-        require(url.startsWith("https://", ignoreCase = true)) {
-            "Refusing non-HTTPS Google Drive request."
-        }
-        val conn = (URL(url).openConnection() as HttpURLConnection).apply {
+        val parsedUrl = validateDriveUrl(url)
+        val conn = (parsedUrl.openConnection() as HttpURLConnection).apply {
             requestMethod = method
             connectTimeout = 20_000
             readTimeout = 60_000
@@ -63,6 +63,27 @@ class HttpsDriveTransport(
             DriveHttpResponse(code, bytes)
         } finally {
             conn.disconnect()
+        }
+    }
+
+    companion object {
+        val ALLOWED_DRIVE_HOSTS: Set<String> = setOf("www.googleapis.com")
+
+        fun validateDriveUrl(url: String): URL {
+            val uri = runCatching { URI(url) }.getOrElse {
+                throw IllegalArgumentException("Invalid Google Drive request URL.")
+            }
+            require(uri.scheme.equals("https", ignoreCase = true)) {
+                "Refusing non-HTTPS Google Drive request."
+            }
+            require(uri.rawUserInfo == null) {
+                "Refusing Google Drive URL containing userinfo."
+            }
+            val host = uri.host?.lowercase(Locale.ROOT)
+            require(host != null && host in ALLOWED_DRIVE_HOSTS) {
+                "Refusing Google Drive request to unexpected host."
+            }
+            return uri.toURL()
         }
     }
 }
@@ -136,13 +157,16 @@ class GoogleDriveClient(
             val url = "$DRIVE_API/files?q=$encodedQ&orderBy=modifiedTime%20desc&pageSize=100$tokenParam&fields=nextPageToken,files(id,name,modifiedTime,size)"
             val resp = executeWithRetry("GET", url, authHeaders(accessToken))
             checkAuthOrThrow(resp)
+            if (resp.statusCode == 404) {
+                throw DriveNotFoundException("Google Drive backup folder was not found (HTTP 404).")
+            }
             check(resp.isSuccessful) { "Could not list Drive backups (${resp.statusCode})." }
             val json = JSONObject(resp.bodyText)
             val arr = json.optJSONArray("files") ?: JSONArray()
             for (i in 0 until arr.length()) {
                 val f = arr.getJSONObject(i)
                 results += DriveBackupFile(
-                    id = f.getString("id"),
+                    id = validateDriveId(f.getString("id"), "file ID"),
                     name = f.getString("name"),
                     modifiedTime = f.optString("modifiedTime"),
                     sizeBytes = f.optString("size", "0").toLongOrNull() ?: 0L
@@ -188,10 +212,13 @@ class GoogleDriveClient(
             bodyStream.toByteArray()
         )
         checkAuthOrThrow(resp)
+        if (resp.statusCode == 404) {
+            throw DriveNotFoundException("Google Drive backup folder was not found (HTTP 404).")
+        }
         check(resp.isSuccessful) { "Backup upload failed (${resp.statusCode})." }
         val obj = JSONObject(resp.bodyText)
         return DriveBackupFile(
-            id = obj.getString("id"),
+            id = validateDriveId(obj.getString("id"), "file ID"),
             name = obj.getString("name"),
             modifiedTime = obj.optString("modifiedTime"),
             sizeBytes = obj.optString("size", encryptedBytes.size.toString()).toLongOrNull() ?: encryptedBytes.size.toLong()
@@ -210,6 +237,7 @@ class GoogleDriveClient(
     fun deleteBackup(accessToken: String, fileId: String): Boolean {
         val safeFileId = validateDriveId(fileId, "file ID")
         val resp = executeWithRetry("DELETE", "$DRIVE_API/files/$safeFileId", authHeaders(accessToken))
+        checkAuthOrThrow(resp)
         return resp.statusCode == 204 || resp.isSuccessful
     }
 

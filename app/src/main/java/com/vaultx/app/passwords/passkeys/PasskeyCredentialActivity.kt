@@ -33,6 +33,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -136,10 +137,24 @@ class PasskeyCredentialActivity : FragmentActivity() {
         }
     }
 
+    private fun isCredentialSessionActive(vaultUnlocked: Boolean = app.passwordVault.unlocked.value): Boolean =
+        PasskeyProviderSupport.isCredentialSessionActive(
+            vaultUnlocked = vaultUnlocked,
+            authSession = app.authSession,
+            lockTimeoutSeconds = app.preferences.settings.value.lockTimeoutSeconds
+        )
+
+    private fun lockExpiredCredentialSession() {
+        app.authSession.invalidate()
+        app.passwordVault.lock()
+    }
+
     @Composable
     private fun HandleCreateFlow(request: ProviderCreateCredentialRequest) {
         val pwRepo = app.passwordVault
         val unlocked by pwRepo.unlocked.collectAsState()
+        val sessionState by app.authSession.state.collectAsState()
+        val settings by app.preferences.settings.collectAsState()
         val hasVault by pwRepo.hasVault.collectAsState()
         val pwPayload by pwRepo.payload.collectAsState()
         val scope = rememberCoroutineScope()
@@ -147,7 +162,18 @@ class PasskeyCredentialActivity : FragmentActivity() {
         var busy by remember { mutableStateOf(false) }
         var uiError by remember { mutableStateOf<String?>(null) }
 
-        if (!unlocked) {
+        val sessionActive = PasskeyProviderSupport.isCredentialSessionActive(
+            vaultUnlocked = unlocked,
+            authSession = app.authSession,
+            lockTimeoutSeconds = settings.lockTimeoutSeconds
+        )
+        LaunchedEffect(unlocked, sessionState, settings.lockTimeoutSeconds) {
+            if (unlocked && !sessionActive) {
+                lockExpiredCredentialSession()
+            }
+        }
+
+        if (!sessionActive) {
             VaultUnlockCard(
                 hasVault = hasVault,
                 canBio = hasVault && pwRepo.hasBiometricKey() && canStrongBiometric(),
@@ -180,7 +206,10 @@ class PasskeyCredentialActivity : FragmentActivity() {
                             pwRepo.createVault(pw.toCharArray()); true
                         }.getOrDefault(false)
                         busy = false
-                        if (!ok) uiError = if (hasVault) "Incorrect master password." else "Use at least 8 characters."
+                        if (!ok) uiError = PasskeyProviderSupport.formatMasterPasswordError(
+                            hasVault = hasVault,
+                            remainingLockoutMs = pwRepo.remainingUnlockLockoutMs()
+                        )
                         else app.authSession.markAuthenticated(AuthMethod.MASTER_PASSWORD)
                     }
                 },
@@ -195,14 +224,14 @@ class PasskeyCredentialActivity : FragmentActivity() {
                     runCatching { PasskeyWebAuthn.parseCreateOptions(calling.requestJson) }.getOrNull()
                 }
                 if (options == null) {
-                    finishCreateError(CreateCredentialUnknownException("Could not parse passkey request JSON."))
+                    FinishCreateErrorEffect(CreateCredentialUnknownException("Could not parse passkey request JSON."))
                     return
                 }
                 val originInfo = remember(calling.clientDataHash) {
                     resolveCreateOrigin(request, calling)
                 }
                 if (originInfo == null) {
-                    finishCreateError(
+                    FinishCreateErrorEffect(
                         CreatePublicKeyCredentialDomException(
                             SecurityError(),
                             "Unable to verify caller origin. Native Android apps are supported; browser passkeys require a verified privileged browser allowlist."
@@ -211,7 +240,7 @@ class PasskeyCredentialActivity : FragmentActivity() {
                     return
                 }
                 if (!PasskeyWebAuthn.supportsEs256(options.pubKeyCredAlgorithms)) {
-                    finishCreateError(
+                    FinishCreateErrorEffect(
                         CreatePublicKeyCredentialDomException(
                             NotSupportedError(),
                             "Only ES256 (EC P-256) device-bound passkeys are supported by VAULTX."
@@ -220,7 +249,7 @@ class PasskeyCredentialActivity : FragmentActivity() {
                     return
                 }
                 if (PasskeyWebAuthn.isExcluded(pwPayload.passkeys, options.rpId, options.excludeCredentialIds, originInfo.first)) {
-                    finishCreateError(
+                    FinishCreateErrorEffect(
                         CreatePublicKeyCredentialDomException(
                             InvalidStateError(),
                             "A matching passkey for this account already exists in VAULTX."
@@ -271,6 +300,10 @@ class PasskeyCredentialActivity : FragmentActivity() {
                                 icon = Icons.Rounded.Fingerprint,
                                 modifier = Modifier.fillMaxWidth(),
                                 onClick = {
+                                    if (!isCredentialSessionActive()) {
+                                        lockExpiredCredentialSession()
+                                        return@GlassButton
+                                    }
                                     if (!PasskeyProviderSupport.hasDeviceUserVerification(this@PasskeyCredentialActivity)) {
                                         uiError = "Enable a device screen lock or fingerprint in Android Settings to create passkeys."
                                         return@GlassButton
@@ -326,6 +359,7 @@ class PasskeyCredentialActivity : FragmentActivity() {
                             color = colors.textMuted,
                             textAlign = TextAlign.Center
                         )
+                        uiError?.let { Text(it, color = colors.dangerRed, style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center) }
                         if (busy) {
                             CircularProgressIndicator(modifier = Modifier.size(28.dp), color = colors.accentViolet)
                         } else {
@@ -333,6 +367,10 @@ class PasskeyCredentialActivity : FragmentActivity() {
                                 text = "Save Encrypted",
                                 modifier = Modifier.fillMaxWidth(),
                                 onClick = {
+                                    if (!isCredentialSessionActive()) {
+                                        lockExpiredCredentialSession()
+                                        return@GlassButton
+                                    }
                                     busy = true
                                     scope.launch {
                                         runCatching {
@@ -363,7 +401,7 @@ class PasskeyCredentialActivity : FragmentActivity() {
                     }
                 }
             }
-            else -> finishCreateError(CreateCredentialUnknownException("Unsupported create credential request."))
+            else -> FinishCreateErrorEffect(CreateCredentialUnknownException("Unsupported create credential request."))
         }
     }
 
@@ -371,6 +409,8 @@ class PasskeyCredentialActivity : FragmentActivity() {
     private fun HandleGetFlow(request: ProviderGetCredentialRequest) {
         val pwRepo = app.passwordVault
         val unlocked by pwRepo.unlocked.collectAsState()
+        val sessionState by app.authSession.state.collectAsState()
+        val settings by app.preferences.settings.collectAsState()
         val hasVault by pwRepo.hasVault.collectAsState()
         val pwPayload by pwRepo.payload.collectAsState()
         val scope = rememberCoroutineScope()
@@ -378,7 +418,18 @@ class PasskeyCredentialActivity : FragmentActivity() {
         var busy by remember { mutableStateOf(false) }
         var uiError by remember { mutableStateOf<String?>(null) }
 
-        if (!unlocked) {
+        val sessionActive = PasskeyProviderSupport.isCredentialSessionActive(
+            vaultUnlocked = unlocked,
+            authSession = app.authSession,
+            lockTimeoutSeconds = settings.lockTimeoutSeconds
+        )
+        LaunchedEffect(unlocked, sessionState, settings.lockTimeoutSeconds) {
+            if (unlocked && !sessionActive) {
+                lockExpiredCredentialSession()
+            }
+        }
+
+        if (!sessionActive) {
             VaultUnlockCard(
                 hasVault = hasVault,
                 canBio = hasVault && pwRepo.hasBiometricKey() && canStrongBiometric(),
@@ -409,7 +460,10 @@ class PasskeyCredentialActivity : FragmentActivity() {
                     scope.launch {
                         val ok = pwRepo.unlock(pw.toCharArray())
                         busy = false
-                        if (!ok) uiError = "Incorrect master password."
+                        if (!ok) uiError = PasskeyProviderSupport.formatMasterPasswordError(
+                            hasVault = true,
+                            remainingLockoutMs = pwRepo.remainingUnlockLockoutMs()
+                        )
                         else app.authSession.markAuthenticated(AuthMethod.MASTER_PASSWORD)
                     }
                 },
@@ -428,14 +482,14 @@ class PasskeyCredentialActivity : FragmentActivity() {
                 runCatching { PasskeyWebAuthn.parseGetOptions(pkOption.requestJson) }.getOrNull()
             }
             if (getOpts == null) {
-                finishGetError(GetCredentialUnknownException("Invalid passkey sign-in request."))
+                FinishGetErrorEffect(GetCredentialUnknownException("Invalid passkey sign-in request."))
                 return
             }
             val originInfo = remember(pkOption.clientDataHash) {
                 resolveGetOrigin(request, pkOption)
             }
             if (originInfo == null) {
-                finishGetError(
+                FinishGetErrorEffect(
                     GetPublicKeyCredentialDomException(
                         SecurityError(),
                         "Unable to verify caller origin. Browser passkeys require a verified privileged browser allowlist."
@@ -478,7 +532,11 @@ class PasskeyCredentialActivity : FragmentActivity() {
                 return
             }
 
-            val performSign: (PasskeyRecord) -> Unit = { record ->
+            val performSign: (PasskeyRecord) -> Unit = performSign@{ record ->
+                if (!isCredentialSessionActive()) {
+                    lockExpiredCredentialSession()
+                    return@performSign
+                }
                 val sigRes = runCatching { PasskeyKeystore.createSignSignature(record.keystoreAlias) }
                 sigRes.onFailure { err ->
                     uiError = if (PasskeyKeystore.isKeyInvalidated(err)) {
@@ -571,7 +629,7 @@ class PasskeyCredentialActivity : FragmentActivity() {
                 else base
             }
             if (matches.isEmpty()) {
-                finishGetError(NoCredentialException("No matching password found in VAULTX."))
+                FinishGetErrorEffect(NoCredentialException("No matching password found in VAULTX."))
                 return
             }
             GlassCard(modifier = Modifier.widthIn(max = 400.dp).fillMaxWidth(), cornerRadius = 26.dp, accentGlow = colors.accentBlue) {
@@ -589,6 +647,10 @@ class PasskeyCredentialActivity : FragmentActivity() {
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clickable {
+                                    if (!isCredentialSessionActive()) {
+                                        lockExpiredCredentialSession()
+                                        return@clickable
+                                    }
                                     authenticateUserVerification(
                                         title = "Use Saved Password",
                                         subtitle = "Fill login for ${entry.title}",
@@ -624,7 +686,7 @@ class PasskeyCredentialActivity : FragmentActivity() {
             return
         }
 
-        finishGetError(NoCredentialException("No supported credential options requested."))
+        FinishGetErrorEffect(NoCredentialException("No supported credential options requested."))
     }
 
     private suspend fun createAndStorePasskey(
@@ -894,6 +956,20 @@ class PasskeyCredentialActivity : FragmentActivity() {
 
     private fun cancelGet(message: String) {
         finishGetError(GetCredentialCancellationException(message))
+    }
+
+    @Composable
+    private fun FinishCreateErrorEffect(error: CreateCredentialException) {
+        LaunchedEffect(Unit) {
+            if (!isFinishing) finishCreateError(error)
+        }
+    }
+
+    @Composable
+    private fun FinishGetErrorEffect(error: GetCredentialException) {
+        LaunchedEffect(Unit) {
+            if (!isFinishing) finishGetError(error)
+        }
     }
 
     private fun finishWithError(isCreate: Boolean, getErr: GetCredentialException?, createErr: CreateCredentialException?) {

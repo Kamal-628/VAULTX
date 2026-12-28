@@ -116,10 +116,20 @@ class VaultXCredentialProviderService : CredentialProviderService() {
                 return
             }
             val pwRepo = app.passwordVault
+            val settings = app.preferences.settings.value
             val icon = Icon.createWithResource(this, R.mipmap.ic_launcher)
 
-            // Locked vault: return ONLY an unlock action (zero metadata leakage!)
-            if (!pwRepo.unlocked.value) {
+            // Locked vault or expired session: lock & return ONLY an unlock action (zero metadata leakage!)
+            val sessionActive = PasskeyProviderSupport.isCredentialSessionActive(
+                vaultUnlocked = pwRepo.unlocked.value,
+                authSession = app.authSession,
+                lockTimeoutSeconds = settings.lockTimeoutSeconds
+            )
+            if (!sessionActive) {
+                if (pwRepo.unlocked.value) {
+                    app.authSession.invalidate()
+                    pwRepo.lock()
+                }
                 if (!pwRepo.vaultExists()) {
                     callback.onError(NoCredentialException("No VAULTX password vault created yet."))
                     return

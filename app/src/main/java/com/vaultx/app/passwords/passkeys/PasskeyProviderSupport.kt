@@ -10,6 +10,7 @@ import android.os.Build
 import android.provider.Settings
 import androidx.annotation.RequiresApi
 import androidx.biometric.BiometricManager
+import com.vaultx.app.security.AuthSessionManager
 
 enum class PasskeyProviderStatus(val label: String) {
     UNSUPPORTED_ANDROID_VERSION("Requires Android 14+"),
@@ -25,6 +26,28 @@ object PasskeyProviderSupport {
 
     fun isSupported(sdkInt: Int = Build.VERSION.SDK_INT): Boolean =
         sdkInt >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE
+
+    /**
+     * Fail-closed gate for Credential Manager: requires both an unlocked encrypted vault
+     * and an active, non-expired monotonic auth session.
+     */
+    fun isCredentialSessionActive(
+        vaultUnlocked: Boolean,
+        authSession: AuthSessionManager,
+        lockTimeoutSeconds: Int
+    ): Boolean = vaultUnlocked && authSession.isSessionValid(lockTimeoutSeconds)
+
+    /**
+     * Formats a generic master-password unlock error, surfacing remaining lockout time
+     * when password-unlock throttling is active.
+     */
+    fun formatMasterPasswordError(hasVault: Boolean, remainingLockoutMs: Long): String {
+        if (remainingLockoutMs > 0L) {
+            val secs = ((remainingLockoutMs + 999L) / 1000L).coerceAtLeast(1L)
+            return "Too many attempts. Try again in ${secs}s."
+        }
+        return if (hasVault) "Incorrect master password." else "Use at least 8 characters."
+    }
 
     @RequiresApi(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
     fun serviceComponent(context: Context): ComponentName =

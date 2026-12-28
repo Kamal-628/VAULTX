@@ -211,23 +211,19 @@ fun VaultXApp(
                 onRefreshLockout = vm::refreshLockout,
                 onClearError = vm::clearAuthError,
                 onUnlockWithPin = { pin ->
-                    vm.verifyPinForSection(
-                        pin = pin,
-                        onSuccess = {
-                            authSession.markAuthenticated(com.vaultx.app.security.AuthMethod.PIN)
-                            vm.unlockWithBiometric()
-                        },
-                        onError = { err -> vm.showMessage(err, isError = true) }
-                    )
+                    vm.unlockWithPin(pin) {
+                        authSession.markAuthenticated(com.vaultx.app.security.AuthMethod.PIN)
+                    }
                 },
                 onRequestBiometric = {
+                    vm.clearAuthError()
                     runUnifiedBiometric(
                         "Unlock VAULTX",
                         if (pwRepo.hasBiometricKey()) "One fingerprint unlocks VAULTX, Wallet, and Passwords"
                         else "Verify your fingerprint to open VAULTX",
                         "Use PIN",
                         { vm.unlockWithBiometric() },
-                        { err -> err?.let { vm.showMessage(it, isError = true) } }
+                        { err -> if (err != null) vm.setAuthError(err) }
                     )
                 }
             )
@@ -861,7 +857,12 @@ fun VaultXApp(
                     vm.setThemeMode(com.vaultx.app.data.ThemeMode.fromName(bp.themeMode))
                     vm.setPreferGridView(bp.preferGridView)
                     vm.setOcrEnabled(bp.ocrEnabled)
-                    vm.setLockTimeoutSeconds(bp.lockTimeoutSeconds)
+                    // Never allow a restored backup to silently lengthen/weaken auto-lock timeout.
+                    val mergedTimeout = com.vaultx.app.data.SecurityTimeout.mergeRestoredTimeoutSeconds(
+                        currentSeconds = state.settings.lockTimeoutSeconds,
+                        restoredSeconds = bp.lockTimeoutSeconds
+                    )
+                    vm.setLockTimeoutSeconds(mergedTimeout)
                 },
                 lastLocalBackupAtMs = state.settings.lastLocalBackupAtMs,
                 lastLocalBackupName = state.settings.lastLocalBackupName,
